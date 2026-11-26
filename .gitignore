@@ -1,0 +1,27 @@
+# .NET / Visual Studio build outputs
+bin/
+obj/
+publish/
+out/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.cache
+*.nupkg
+*.snupkg
+
+# Runtime & user-specific local files (portable config, cache, logs)
+config.json
+cache.json
+crash.log
+*.bak
+*.log
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/

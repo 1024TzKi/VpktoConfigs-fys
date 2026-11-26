@@ -1,0 +1,31 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <ApplicationIcon>avatar.ico</ApplicationIcon>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
+    <StartupObject>VpkToConfigs.Program</StartupObject>
+    <ImplicitUsings>false</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Version>2.0.0</Version>
+    <AssemblyTitle>VpkToConfigs</AssemblyTitle>
+    <Product>VpkToConfigs</Product>
+    <Description>CS2 ZE VPK SayText extractor, translator and config generator (GUI + CLI)</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ValveResourceFormat" Version="20.1.7467" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="avatar.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="map-config.cfg" />
+    <EmbeddedResource Include="bosses.jsonc" />
+  </ItemGroup>
+
+</Project>

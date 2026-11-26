@@ -1,0 +1,1544 @@
+<Window x:Class="VpkToConfigs.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="VpkToConfigs v2.0 - CS2 ZE 地图翻译与配置生成工具"
+        Icon="pack://application:,,,/avatar.ico"
+        Width="1160" Height="760"
+        MinWidth="920" MinHeight="620"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource BgWindow}"
+        AllowDrop="True"
+        PreviewDragOver="Window_PreviewDragOver"
+        Drop="Window_Drop">
+
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Grid Grid.Row="0" Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Image Source="pack://application:,,,/avatar.ico" Width="28" Height="28" Margin="0,0,10,0"/>
+                <TextBlock Text="VpkToConfigs" FontSize="19" FontWeight="Bold" VerticalAlignment="Center"/>
+                <Border Background="{DynamicResource AccentPrimary}" CornerRadius="5" Padding="7,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="v2.0 GUI" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextOnAccent}"/>
+                </Border>
+                <TextBlock Text="FYS格式下的地图文本/地图配置的生成与写入"
+                           Foreground="{DynamicResource TextSecondary}" FontSize="12.5"
+                           Margin="12,0,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
+
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="主题:" Foreground="{DynamicResource TextSecondary}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                <ComboBox x:Name="QuickThemeCombo" Width="96" Margin="0,0,10,0" SelectionChanged="QuickThemeCombo_SelectionChanged"
+                          ToolTip="快速切换深色、浅色或自定义颜色主题">
+                    <ComboBoxItem Content="深色" Tag="Dark"/>
+                    <ComboBoxItem Content="浅色" Tag="Light"/>
+                    <ComboBoxItem Content="自定义" Tag="Custom"/>
+                </ComboBox>
+
+                <Border x:Name="StatusBadge" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}"
+                        BorderThickness="1" CornerRadius="12" Padding="12,4" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="{DynamicResource AccentSuccess}" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="StatusBadgeText" Text="就绪" FontSize="12" Foreground="{DynamicResource TextPrimary}"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Grid>
+
+        <!-- Drag & Drop Banner -->
+        <Border Grid.Row="1" x:Name="DropZoneBorder" Style="{DynamicResource CardBorder}"
+                Background="{DynamicResource BgCardAlt}" BorderBrush="{DynamicResource AccentPrimary}" BorderThickness="1.5" Margin="0,0,0,12" Padding="14,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                        <Border x:Name="InputTypePill" Background="{DynamicResource PillNeutralBg}" CornerRadius="4" Padding="6,1" Margin="0,0,8,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="InputTypeText" Text="未加载" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}"/>
+                        </Border>
+                        <TextBlock x:Name="InputSummaryText" Text="将 *_dir.vpk、创意工坊地图文件夹 或 .jsonc 文件拖放到窗口任意位置"
+                                   FontWeight="SemiBold" FontSize="13.5" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                    <TextBlock x:Name="InputPathText" Text="支持自动识别分卷并定位目录包，自动合并主图与 skybox"
+                               Foreground="{DynamicResource TextSecondary}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="BtnToggleMapList" Content="地图列表" Click="ToggleMapList_Click" Visibility="Collapsed" Margin="0,0,8,0"/>
+                    <Button Content="选择 VPK" Click="BrowseVpk_Click" Margin="0,0,8,0"/>
+                    <Button Content="选择文件夹" Click="BrowseFolder_Click" Margin="0,0,8,0"/>
+                    <Button Content="选择 JSONC" Click="BrowseJsonc_Click"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Body: Optional Workshop Map List Sidebar + Main Tabs -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="SidebarColumn" Width="0"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Workshop Map List Sidebar (auto-opens when selecting a workshop parent folder) -->
+            <Border Grid.Column="0" x:Name="WorkshopSidebar" Style="{DynamicResource CardBorder}"
+                    Visibility="Collapsed" Margin="0,0,12,0" Padding="12">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="目录地图列表" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <Border Background="{DynamicResource AccentPrimary}" CornerRadius="9" Padding="7,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                <TextBlock x:Name="WorkshopCountText" Text="0" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextOnAccent}"/>
+                            </Border>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal">
+                            <Button Content="刷新" Padding="8,3" FontSize="11.5" Margin="0,0,4,0" Click="RefreshWorkshop_Click" ToolTip="重新扫描当前目录"/>
+                            <Button Content="×" Padding="7,3" FontSize="12" Click="CloseMapList_Click" ToolTip="收起地图列表"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <TextBlock Grid.Row="1" x:Name="WorkshopFolderText" Text="" FontSize="11.5"
+                               Foreground="{DynamicResource TextMuted}" TextTrimming="CharacterEllipsis" Margin="0,0,0,8"/>
+
+                    <Grid Grid.Row="2" Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="筛选:" Style="{DynamicResource FieldLabel}"/>
+                        <TextBox Grid.Column="1" x:Name="WorkshopSearchBox" Padding="6,4" FontSize="12"
+                                 TextChanged="WorkshopFilterChanged"
+                                 ToolTip="按 publish_data.txt 的 title 或文件夹 ID 搜索"/>
+                    </Grid>
+
+                    <Grid Grid.Row="3" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="排序:" Style="{DynamicResource FieldLabel}"/>
+                        <ComboBox Grid.Column="1" x:Name="WorkshopSortCombo" SelectedIndex="0" Padding="6,4" FontSize="12"
+                                  SelectionChanged="WorkshopSortCombo_SelectionChanged">
+                            <ComboBoxItem Content="最新更新优先"/>
+                            <ComboBoxItem Content="地图名称 (A-Z)"/>
+                            <ComboBoxItem Content="文件夹 ID"/>
+                        </ComboBox>
+                    </Grid>
+
+                    <ListBox Grid.Row="4" x:Name="WorkshopListBox" SelectionChanged="WorkshopListBox_SelectionChanged">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel>
+                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="12.5"
+                                               Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding Title}"/>
+                                    <TextBlock Text="{Binding Subtitle}" FontSize="11" Margin="0,2,0,0"
+                                               Foreground="{DynamicResource TextSecondary}" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+            </Border>
+
+            <!-- Main Tabs -->
+            <TabControl Grid.Column="1" x:Name="MainTabs" SelectionChanged="MainTabs_SelectionChanged">
+
+            <!-- TAB 1: Workspace -->
+            <TabItem Header="工作台">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Top Config Grid -->
+                    <Grid Grid.Row="0" Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.15*"/>
+                            <ColumnDefinition Width="12"/>
+                            <ColumnDefinition Width="0.85*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Left Card: Map & Repo -->
+                        <Border Grid.Column="0" Style="{DynamicResource CardBorder}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="96"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock Grid.Row="0" Grid.ColumnSpan="3" Text="地图与写入目标" Style="{DynamicResource SectionTitle}"/>
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="地图名称" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" x:Name="MapNameBox"
+                                         TextChanged="TargetSettingChanged" Margin="0,0,0,8"/>
+
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="作者 SteamID64" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox Grid.Row="2" Grid.Column="1" x:Name="AuthorBox"
+                                         TextChanged="AuthorBox_TextChanged" Margin="0,0,8,8"
+                                         ToolTip="可选，17 位且以 7656 开头，多个作者用逗号分隔"/>
+                                <TextBlock Grid.Row="2" Grid.Column="2" x:Name="AuthorValidText" Text="可选"
+                                           Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,0,8"/>
+
+                                <CheckBox Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="2" x:Name="WriteToRepoCheck"
+                                          Content="写入配置仓库 (cs2\2001)" IsChecked="True"
+                                          Checked="TargetSettingChanged" Unchecked="TargetSettingChanged" Margin="0,2,0,8"/>
+                                <TextBlock Grid.Row="3" Grid.Column="2" x:Name="RepoValidText" Text=""
+                                           FontSize="12" VerticalAlignment="Center" Margin="0,2,0,8"/>
+
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="仓库根目录" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox Grid.Row="4" Grid.Column="1" x:Name="RepoPathBox"
+                                         TextChanged="RepoPathBox_TextChanged" Margin="0,0,8,8"/>
+                                <StackPanel Grid.Row="4" Grid.Column="2" Orientation="Horizontal" Margin="0,0,0,8">
+                                    <Button Content="浏览" Click="BrowseRepo_Click" Padding="10,5" Margin="0,0,6,0"/>
+                                    <Button Content="打开" Click="OpenRepo_Click" Padding="10,5"/>
+                                </StackPanel>
+
+                                <TextBlock Grid.Row="5" Grid.Column="0" Text="独立输出路径" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox Grid.Row="5" Grid.Column="1" x:Name="StandaloneOutputBox"
+                                         Margin="0,0,8,0" ToolTip="不写仓库或处理 JSONC 时的输出路径（留空则按默认规则）"/>
+                                <Button Grid.Row="5" Grid.Column="2" Content="浏览" Click="BrowseOutput_Click" Padding="10,5"/>
+                            </Grid>
+                        </Border>
+
+                        <!-- Right Card: Write Selection & Preview -->
+                        <Border Grid.Column="2" Style="{DynamicResource CardBorder}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" Text="写入项预览（已存在则直接更新源文件，不生成 .bak）" Style="{DynamicResource SectionTitle}"/>
+
+                                <WrapPanel Grid.Row="1" Margin="0,0,0,8">
+                                    <CheckBox x:Name="ChkCfg" Content="map-configs.cfg" IsChecked="True" Margin="0,0,12,6" Checked="TargetSettingChanged" Unchecked="TargetSettingChanged"/>
+                                    <CheckBox x:Name="ChkRewards" Content="rewards" IsChecked="True" Margin="0,0,12,6" Checked="TargetSettingChanged" Unchecked="TargetSettingChanged"/>
+                                    <CheckBox x:Name="ChkTranslations" Content="translations" IsChecked="True" Margin="0,0,12,6" Checked="TargetSettingChanged" Unchecked="TargetSettingChanged"/>
+                                    <CheckBox x:Name="ChkBosses" Content="bosses" IsChecked="True" Margin="0,0,12,6" Checked="TargetSettingChanged" Unchecked="TargetSettingChanged"/>
+                                    <CheckBox x:Name="ChkMaps" Content="maps.json" IsChecked="True" Margin="0,0,12,6" Checked="TargetSettingChanged" Unchecked="TargetSettingChanged"/>
+                                    <CheckBox x:Name="ChkMappers" Content="mappers.json" IsChecked="True" Margin="0,0,0,6" Checked="TargetSettingChanged" Unchecked="TargetSettingChanged"/>
+                                </WrapPanel>
+
+                                <Border Grid.Row="2" Background="{DynamicResource BgInput}" BorderBrush="{DynamicResource BorderSubtle}"
+                                        BorderThickness="1" CornerRadius="6" Padding="8">
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                        <ItemsControl x:Name="PreviewList">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid Margin="0,2">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Text="{Binding RelativePath}" FontSize="12" Foreground="{DynamicResource TextSecondary}" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding ActionText}" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource TextPreviewAction}"/>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                </Border>
+                            </Grid>
+                        </Border>
+                    </Grid>
+
+                    <!-- Action Bar -->
+                    <Border Grid.Row="1" Style="{DynamicResource CardBorder}" Padding="12,10" Margin="0,0,0,10">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0" Orientation="Horizontal">
+                                <Button x:Name="BtnRunAll" Content="▶ 一键翻译并写入" Style="{DynamicResource PrimaryButton}"
+                                        Padding="18,8" Margin="0,0,8,0" Click="RunAll_Click"/>
+                                <Button x:Name="BtnTranslateOnly" Content="仅翻译（预览校对）" Margin="0,0,8,0" Click="TranslateOnly_Click"/>
+                                <Button x:Name="BtnWriteOnly" Content="写入配置 / 保存" Style="{DynamicResource SuccessButton}"
+                                        Margin="0,0,8,0" Click="WriteOnly_Click"/>
+                                <Button x:Name="BtnCancel" Content="停止" Style="{DynamicResource DangerButton}"
+                                        IsEnabled="False" Click="Cancel_Click"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="引擎:" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <ComboBox x:Name="QuickProviderCombo" Width="116" SelectionChanged="QuickProviderCombo_SelectionChanged">
+                                    <ComboBoxItem Content="auto"/>
+                                    <ComboBoxItem Content="bing"/>
+                                    <ComboBoxItem Content="youdao"/>
+                                    <ComboBoxItem Content="baidu"/>
+                                    <ComboBoxItem Content="tencent"/>
+                                    <ComboBoxItem Content="mymemory"/>
+                                    <ComboBoxItem Content="openai"/>
+                                </ComboBox>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Progress & Log -->
+                    <Border Grid.Row="2" Style="{DynamicResource CardBorder}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+
+                            <Grid Grid.Row="0" Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="ProgressText" Text="等待任务..." FontSize="12.5" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"/>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <Button Content="复制日志" Padding="10,4" FontSize="12" Margin="0,0,6,0" Click="CopyLog_Click"/>
+                                    <Button Content="清空日志" Padding="10,4" FontSize="12" Click="ClearLog_Click"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <ProgressBar Grid.Row="1" x:Name="MainProgress" Minimum="0" Maximum="100" Value="0" Margin="0,0,0,10"/>
+
+                            <TextBox Grid.Row="2" x:Name="LogBox"
+                                     IsReadOnly="True"
+                                     AcceptsReturn="True"
+                                     TextWrapping="Wrap"
+                                     VerticalScrollBarVisibility="Auto"
+                                     VerticalContentAlignment="Top"
+                                     FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
+                                     FontSize="12"
+                                     Padding="10,8"/>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <!-- TAB 2: Translation Review & Editor -->
+            <TabItem Header="翻译校对">
+                <Border Style="{DynamicResource CardBorder}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- Toolbar -->
+                        <Grid Grid.Row="0" Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="搜索:" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox x:Name="SearchBox" Width="220" Margin="0,0,10,0" TextChanged="FilterChanged"
+                                         ToolTip="按原文或译文筛选"/>
+                                <TextBlock Text="状态:" Style="{DynamicResource FieldLabel}"/>
+                                <ComboBox x:Name="StatusFilterCombo" Width="110" SelectedIndex="0" SelectionChanged="FilterChanged">
+                                    <ComboBoxItem Content="全部"/>
+                                    <ComboBoxItem Content="待翻译"/>
+                                    <ComboBoxItem Content="已翻译"/>
+                                    <ComboBoxItem Content="缓存复用"/>
+                                    <ComboBoxItem Content="已手动修改"/>
+                                    <ComboBoxItem Content="失败"/>
+                                    <ComboBoxItem Content="已跳过"/>
+                                </ComboBox>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                <Button x:Name="BtnTabTranslate" Content="开始翻译" Style="{DynamicResource PrimaryButton}" Margin="0,0,6,0" Click="TranslateOnly_Click"/>
+                                <Button x:Name="BtnRetryFailed" Content="重试失败项" Margin="0,0,6,0" Click="RetryFailed_Click"/>
+                                <Button x:Name="BtnForceRetranslate" Content="忽略缓存重翻" Margin="0,0,6,0" Click="ForceRetranslate_Click"/>
+                                <Button Content="规范标点" Margin="0,0,6,0" Click="NormalizePunctuation_Click"/>
+                                <Button x:Name="BtnTabWrite" Content="写入 / 保存" Style="{DynamicResource SuccessButton}" Click="WriteOnly_Click"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Editable DataGrid -->
+                        <DataGrid Grid.Row="1" x:Name="TranslationsGrid"
+                                  AutoGenerateColumns="False"
+                                  CanUserAddRows="False"
+                                  CanUserDeleteRows="False"
+                                  SelectionMode="Single"
+                                  SelectionUnit="FullRow"
+                                  IsReadOnly="False"
+                                  CellEditEnding="TranslationsGrid_CellEditEnding">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="#" Binding="{Binding Index}" Width="44" IsReadOnly="True"/>
+                                <DataGridTextColumn Header="原文 Key（保持游戏原文不变）" Binding="{Binding Key}" Width="1*" IsReadOnly="True">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="TextWrapping" Value="Wrap"/>
+                                            <Setter Property="Foreground" Value="{DynamicResource TextKey}"/>
+                                            <Setter Property="Padding" Value="2"/>
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+                                <DataGridTextColumn Header="译文 Translation（双击直接修改）" Binding="{Binding Translation, UpdateSourceTrigger=LostFocus}" Width="1.15*" IsReadOnly="False">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="TextWrapping" Value="Wrap"/>
+                                            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+                                            <Setter Property="Padding" Value="2"/>
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                    <DataGridTextColumn.EditingElementStyle>
+                                        <Style TargetType="TextBox">
+                                            <Setter Property="Background" Value="{DynamicResource BgInput}"/>
+                                            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+                                            <Setter Property="CaretBrush" Value="{DynamicResource BorderFocus}"/>
+                                            <Setter Property="BorderBrush" Value="{DynamicResource BorderFocus}"/>
+                                            <Setter Property="Padding" Value="4,2"/>
+                                        </Style>
+                                    </DataGridTextColumn.EditingElementStyle>
+                                </DataGridTextColumn>
+                                <DataGridTextColumn Header="来源" Binding="{Binding Provider}" Width="78" IsReadOnly="True"/>
+                                <DataGridTextColumn Header="状态" Binding="{Binding StatusText}" Width="90" IsReadOnly="True"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+
+                        <Grid Grid.Row="2" Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="GridStatsText" Text="尚未加载条目" Foreground="{DynamicResource TextSecondary}" FontSize="12"/>
+                            <TextBlock Grid.Column="1" x:Name="TranslationsSourceText" Text="" Foreground="{DynamicResource TextPreviewAction}" FontSize="12"/>
+                        </Grid>
+                    </Grid>
+                </Border>
+            </TabItem>
+
+            <!-- TAB 3: Map Configs (map-configs/<map>.cfg) -->
+            <TabItem Header="地图配置">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Top Filter & Actions -->
+                    <Border Grid.Row="0" Style="{DynamicResource CardBorder}" Padding="14,10" Margin="0,0,0,10">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="搜索:" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox x:Name="MapCfgSearchBox" Width="170" Margin="0,0,10,0" TextChanged="MapCfgFilterChanged"
+                                         ToolTip="按参数名或中文说明搜索"/>
+                                <TextBlock Text="分类:" Style="{DynamicResource FieldLabel}"/>
+                                <ComboBox x:Name="MapCfgCategoryCombo" Width="118" SelectedIndex="0" SelectionChanged="MapCfgFilterChanged">
+                                    <ComboBoxItem Content="全部"/>
+                                    <ComboBoxItem Content="仅看已修改"/>
+                                    <ComboBoxItem Content="Global"/>
+                                    <ComboBoxItem Content="Vote"/>
+                                    <ComboBoxItem Content="Game"/>
+                                    <ComboBoxItem Content="Infect"/>
+                                    <ComboBoxItem Content="Spawn"/>
+                                    <ComboBoxItem Content="Knockback"/>
+                                    <ComboBoxItem Content="Economy"/>
+                                    <ComboBoxItem Content="Weapons"/>
+                                    <ComboBoxItem Content="ZSkill"/>
+                                    <ComboBoxItem Content="Flashlight"/>
+                                </ComboBox>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Content="导入已有 cfg" Margin="0,0,6,0" Click="ImportMapCfg_Click" ToolTip="从现有 .cfg 文件读取参数值"/>
+                                <Button Content="恢复默认" Margin="0,0,6,0" Click="ResetMapCfg_Click"/>
+                                <Button Content="保存为默认" Margin="0,0,6,0" Click="SaveSettings_Click"/>
+                                <Button Content="复制预览" Margin="0,0,6,0" Click="CopyMapCfgPreview_Click"/>
+                                <Button Content="仅写入 cfg" Style="{DynamicResource SuccessButton}" Click="WriteMapCfgOnly_Click"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Left: ConVar Table | Right: Live CFG Preview -->
+                    <Grid Grid.Row="1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.25*"/>
+                            <ColumnDefinition Width="12"/>
+                            <ColumnDefinition Width="0.75*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Border Grid.Column="0" Style="{DynamicResource CardBorder}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" Text="ConVar 参数列表（双击「当前值」直接修改，右侧实时预览）" Style="{DynamicResource SectionTitle}"/>
+
+                                <DataGrid Grid.Row="1" x:Name="MapCfgGrid"
+                                          AutoGenerateColumns="False"
+                                          CanUserAddRows="False"
+                                          CanUserDeleteRows="False"
+                                          SelectionMode="Single"
+                                          IsReadOnly="False"
+                                          CellEditEnding="MapCfgGrid_CellEditEnding">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="分类" Binding="{Binding Category}" Width="78" IsReadOnly="True"/>
+                                        <DataGridTextColumn Header="参数名" Binding="{Binding Name}" Width="188" IsReadOnly="True">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextKey}"/>
+                                                    <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, Segoe UI"/>
+                                                    <Setter Property="FontSize" Value="12"/>
+                                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                                </Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="说明" Binding="{Binding Description}" Width="*" IsReadOnly="True">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="TextWrapping" Value="Wrap"/>
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
+                                                </Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="范围" Binding="{Binding RangeText}" Width="86" IsReadOnly="True"/>
+                                        <DataGridTextColumn Header="当前值" Binding="{Binding Value, UpdateSourceTrigger=PropertyChanged}" Width="78" IsReadOnly="False">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+                                                </Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                            <DataGridTextColumn.EditingElementStyle>
+                                                <Style TargetType="TextBox">
+                                                    <Setter Property="Background" Value="{DynamicResource BgInput}"/>
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+                                                    <Setter Property="CaretBrush" Value="{DynamicResource BorderFocus}"/>
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource BorderFocus}"/>
+                                                    <Setter Property="Padding" Value="4,2"/>
+                                                </Style>
+                                            </DataGridTextColumn.EditingElementStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="状态" Binding="{Binding StatusText}" Width="56" IsReadOnly="True"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+
+                                <TextBlock Grid.Row="2" x:Name="MapCfgStatsText" Margin="0,8,0,0" FontSize="12"
+                                           Foreground="{DynamicResource TextSecondary}" Text="共 31 项参数"/>
+                            </Grid>
+                        </Border>
+
+                        <Border Grid.Column="2" Style="{DynamicResource CardBorder}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" x:Name="MapCfgPreviewTitle" Text="map-configs/&lt;map&gt;.cfg 实时预览" Style="{DynamicResource SectionTitle}"/>
+
+                                <TextBox Grid.Row="1" x:Name="MapCfgPreviewBox"
+                                         IsReadOnly="True"
+                                         AcceptsReturn="True"
+                                         VerticalScrollBarVisibility="Auto"
+                                         HorizontalScrollBarVisibility="Auto"
+                                         VerticalContentAlignment="Top"
+                                         FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
+                                         FontSize="11.5"
+                                         Padding="10,8"/>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </Grid>
+            </TabItem>
+
+            <!-- TAB 4: Rewards Configuration (Dedicated Tab) -->
+            <TabItem Header="奖励配置">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Top Stage Count & Actions -->
+                    <Border Grid.Row="0" Style="{DynamicResource CardBorder}" Padding="14,12" Margin="0,0,0,10">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="关卡数:" Style="{DynamicResource FieldLabel}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}"/>
+                                <Button Content="−" Width="32" Padding="0,5" Margin="0,0,6,0" Click="RewardStageMinus_Click" ToolTip="减少关卡数"/>
+                                <TextBox x:Name="RewardStageCountBox" Width="64" HorizontalContentAlignment="Center"
+                                         TextChanged="RewardStageCountBox_TextChanged" ToolTip="输入关卡数量（1~50），自动生成对应 1..N 档奖励"/>
+                                <Button Content="+" Width="32" Padding="0,5" Margin="6,0,14,0" Click="RewardStagePlus_Click" ToolTip="增加关卡数"/>
+                                <TextBlock x:Name="RewardStageHintText" Text="将生成 1..1 关配置" Foreground="{DynamicResource TextSecondary}" FontSize="12" VerticalAlignment="Center"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Content="第1关同步到全部" Margin="0,0,6,0" Click="SyncRewardStage1_Click" ToolTip="把第 1 关的数值复制到所有关卡"/>
+                                <Button Content="恢复默认数值" Margin="0,0,6,0" Click="ResetRewardStages_Click"/>
+                                <Button Content="保存为默认" Margin="0,0,6,0" Click="SaveSettings_Click"/>
+                                <Button Content="复制预览" Margin="0,0,6,0" Click="CopyRewardsPreview_Click"/>
+                                <Button Content="仅写入 rewards" Style="{DynamicResource SuccessButton}" Click="WriteRewardsOnly_Click"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Left: Editable Stage Table | Right: Live JSONC Preview -->
+                    <Grid Grid.Row="1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.15*"/>
+                            <ColumnDefinition Width="12"/>
+                            <ColumnDefinition Width="0.85*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Border Grid.Column="0" Style="{DynamicResource CardBorder}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" Text="各关卡奖励数值（双击单元格可单独修改每关数值）" Style="{DynamicResource SectionTitle}"/>
+
+                                <DataGrid Grid.Row="1" x:Name="RewardsGrid"
+                                          AutoGenerateColumns="False"
+                                          CanUserAddRows="False"
+                                          CanUserDeleteRows="False"
+                                          SelectionMode="Single"
+                                          IsReadOnly="False"
+                                          CellEditEnding="RewardsGrid_CellEditEnding">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="关卡" Binding="{Binding Stage}" Width="50" IsReadOnly="True"/>
+                                        <DataGridTextColumn Header="通关云点" Binding="{Binding RankPasses, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
+                                        <DataGridTextColumn Header="伤害云点" Binding="{Binding RankDamage, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
+                                        <DataGridTextColumn Header="低保云点" Binding="{Binding RankIntern, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
+                                        <DataGridTextColumn Header="通关龙晶" Binding="{Binding EconPasses, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
+                                        <DataGridTextColumn Header="伤害龙晶" Binding="{Binding EconDamage, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
+                                        <DataGridTextColumn Header="低保龙晶" Binding="{Binding EconIntern, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+
+                                <TextBlock Grid.Row="2" Margin="0,8,0,0" FontSize="11.5" Foreground="{DynamicResource TextMuted}"
+                                           Text="字段对应：rankPasses / rankDamage / rankIntern / econPasses / econDamage / econIntern"/>
+                            </Grid>
+                        </Border>
+
+                        <Border Grid.Column="2" Style="{DynamicResource CardBorder}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" x:Name="RewardsPreviewTitle" Text="rewards/&lt;map&gt;.jsonc 实时预览" Style="{DynamicResource SectionTitle}"/>
+
+                                <TextBox Grid.Row="1" x:Name="RewardsPreviewBox"
+                                         IsReadOnly="True"
+                                         AcceptsReturn="True"
+                                         VerticalScrollBarVisibility="Auto"
+                                         HorizontalScrollBarVisibility="Auto"
+                                         VerticalContentAlignment="Top"
+                                         FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
+                                         FontSize="12"
+                                         Padding="10,8"/>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </Grid>
+            </TabItem>
+
+            <!-- TAB 5: Bosses Configuration (bosses/<map>.jsonc) -->
+            <TabItem Header="Boss 配置">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Top Bar -->
+                    <Border Grid.Row="0" Style="{DynamicResource CardBorder}" Padding="14,10" Margin="0,0,0,10">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                <CheckBox x:Name="BossProxyCheck" Content="Proxy 代理模式 (&quot;Proxy&quot;: true)"
+                                          Margin="0,0,16,0" Checked="BossProxyCheck_Changed" Unchecked="BossProxyCheck_Changed"/>
+                                <TextBlock x:Name="BossStatsText" Text="Counters: 0  ·  Breakables: 0  ·  Monsters: 0"
+                                           Foreground="{DynamicResource TextSecondary}" FontSize="12" VerticalAlignment="Center"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Content="+ Counter" Padding="10,5" Margin="0,0,6,0" Click="AddBossCounter_Click"/>
+                                <Button Content="+ Breakable" Padding="10,5" Margin="0,0,6,0" Click="AddBossBreakable_Click"/>
+                                <Button Content="+ Monster" Padding="10,5" Margin="0,0,6,0" Click="AddBossMonster_Click"/>
+                                <Button Content="删除选中行" Padding="10,5" Margin="0,0,6,0" Click="DeleteBossRow_Click"/>
+                                <Button Content="复制预览" Padding="10,5" Margin="0,0,6,0" Click="CopyBossesPreview_Click"/>
+                                <Button Content="仅写入 bosses" Style="{DynamicResource SuccessButton}" Padding="12,5" Click="WriteBossesOnly_Click"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Left: 3 Editable Sub-Tables | Right: Live JSONC Preview -->
+                    <Grid Grid.Row="1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.22*"/>
+                            <ColumnDefinition Width="12"/>
+                            <ColumnDefinition Width="0.78*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Border Grid.Column="0" Style="{DynamicResource CardBorder}" Padding="12">
+                            <TabControl x:Name="BossSubTabs" Padding="0,8,0,0">
+                                <TabItem Header="Counters (MathCounter)">
+                                    <DataGrid x:Name="BossCountersGrid"
+                                              AutoGenerateColumns="False"
+                                              CanUserAddRows="False"
+                                              CanUserDeleteRows="False"
+                                              SelectionMode="Single"
+                                              IsReadOnly="False"
+                                              CellEditEnding="BossGrid_CellEditEnding">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="显示名 display" Binding="{Binding Display, UpdateSourceTrigger=PropertyChanged}" Width="1.1*"/>
+                                            <DataGridTextColumn Header="计数器 iterator" Binding="{Binding Iterator, UpdateSourceTrigger=PropertyChanged}" Width="1.2*"/>
+                                            <DataGridTextColumn Header="打击框 hitbox" Binding="{Binding Hitbox, UpdateSourceTrigger=PropertyChanged}" Width="1.1*"/>
+                                            <DataGridTextColumn Header="血条 counter" Binding="{Binding Counter, UpdateSourceTrigger=PropertyChanged}" Width="1.1*"/>
+                                            <DataGridTextColumn Header="后备 backup" Binding="{Binding Backup, UpdateSourceTrigger=PropertyChanged}" Width="0.9*"/>
+                                            <DataGridTextColumn Header="质量 mass" Binding="{Binding Mass, UpdateSourceTrigger=PropertyChanged}" Width="66"/>
+                                            <DataGridTextColumn Header="阶段 stages" Binding="{Binding Stages, UpdateSourceTrigger=PropertyChanged}" Width="68"/>
+                                            <DataGridCheckBoxColumn Header="增" Binding="{Binding Increase, UpdateSourceTrigger=PropertyChanged}" Width="36"/>
+                                            <DataGridCheckBoxColumn Header="反" Binding="{Binding Reverse, UpdateSourceTrigger=PropertyChanged}" Width="36"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </TabItem>
+
+                                <TabItem Header="Breakables (破坏物)">
+                                    <DataGrid x:Name="BossBreakablesGrid"
+                                              AutoGenerateColumns="False"
+                                              CanUserAddRows="False"
+                                              CanUserDeleteRows="False"
+                                              SelectionMode="Single"
+                                              IsReadOnly="False"
+                                              CellEditEnding="BossGrid_CellEditEnding">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="显示名 display" Binding="{Binding Display, UpdateSourceTrigger=PropertyChanged}" Width="1.2*"/>
+                                            <DataGridTextColumn Header="目标名 target" Binding="{Binding Target, UpdateSourceTrigger=PropertyChanged}" Width="1.4*"/>
+                                            <DataGridTextColumn Header="打击框 hitbox" Binding="{Binding Hitbox, UpdateSourceTrigger=PropertyChanged}" Width="1.2*"/>
+                                            <DataGridTextColumn Header="格数 count" Binding="{Binding Count, UpdateSourceTrigger=PropertyChanged}" Width="80"/>
+                                            <DataGridTextColumn Header="阶段 stages" Binding="{Binding Stages, UpdateSourceTrigger=PropertyChanged}" Width="80"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </TabItem>
+
+                                <TabItem Header="Monsters (NPC/怪物)">
+                                    <DataGrid x:Name="BossMonstersGrid"
+                                              AutoGenerateColumns="False"
+                                              CanUserAddRows="False"
+                                              CanUserDeleteRows="False"
+                                              SelectionMode="Single"
+                                              IsReadOnly="False"
+                                              CellEditEnding="BossGrid_CellEditEnding">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="显示名 display" Binding="{Binding Display, UpdateSourceTrigger=PropertyChanged}" Width="1.3*"/>
+                                            <DataGridTextColumn Header="UniqueHammerId (identity)" Binding="{Binding Identity, UpdateSourceTrigger=PropertyChanged}" Width="1.4*"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </TabItem>
+                            </TabControl>
+                        </Border>
+
+                        <Border Grid.Column="2" Style="{DynamicResource CardBorder}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" x:Name="BossesPreviewTitle" Text="bosses/&lt;map&gt;.jsonc 实时预览" Style="{DynamicResource SectionTitle}"/>
+
+                                <TextBox Grid.Row="1" x:Name="BossesPreviewBox"
+                                         IsReadOnly="True"
+                                         AcceptsReturn="True"
+                                         VerticalScrollBarVisibility="Auto"
+                                         HorizontalScrollBarVisibility="Auto"
+                                         VerticalContentAlignment="Top"
+                                         FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
+                                         FontSize="12"
+                                         Padding="10,8"/>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </Grid>
+            </TabItem>
+
+            <!-- TAB 6: maps.json Config Editor & Preview -->
+            <TabItem Header="预定参数">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Top Actions -->
+                    <Border Grid.Row="0" Style="{DynamicResource CardBorder}" Padding="14,10" Margin="0,0,0,10">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="MapsSourceHintText" Text="编辑 maps.json 中当前地图的预定参数（若仓库已有该地图，已自动加载现有值）"
+                                       Foreground="{DynamicResource TextSecondary}" FontSize="12.5" VerticalAlignment="Center"/>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                <Button Content="恢复出厂默认" Margin="0,0,6,0" Click="ResetConfigDefaults_Click"/>
+                                <Button Content="保存为默认" Margin="0,0,6,0" Click="SaveSettings_Click"/>
+                                <Button Content="复制预览" Margin="0,0,6,0" Click="CopyMapsPreview_Click"/>
+                                <Button Content="仅写入 maps.json" Style="{DynamicResource SuccessButton}" Click="WriteMapsEntryOnly_Click"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Left Form | Right Live Preview -->
+                    <Grid Grid.Row="1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.05*"/>
+                            <ColumnDefinition Width="12"/>
+                            <ColumnDefinition Width="0.95*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Border Grid.Column="0" Style="{DynamicResource CardBorder}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="165"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock Grid.Row="0" Grid.ColumnSpan="2" Text="maps.json 地图预定参数" Style="{DynamicResource SectionTitle}"/>
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="冷却 cooldown (分钟)" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox Grid.Row="1" Grid.Column="1" x:Name="MapsCooldownBox" Margin="0,0,0,8" TextChanged="MapsFieldChanged"/>
+
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="价格 price" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox Grid.Row="2" Grid.Column="1" x:Name="MapsPriceBox" Margin="0,0,0,8" TextChanged="MapsFieldChanged"/>
+
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="时段 certainTimes" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox Grid.Row="3" Grid.Column="1" x:Name="MapsCertainTimesBox" Margin="0,0,0,8" TextChanged="MapsFieldChanged"
+                                         ToolTip="逗号分隔，例如 -1 或 9,10,11"/>
+
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="在线人数 requiredOnline" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox Grid.Row="4" Grid.Column="1" x:Name="MapsReqOnlineBox" Margin="0,0,0,8" TextChanged="MapsFieldChanged"/>
+
+                                <TextBlock Grid.Row="5" Grid.Column="0" Text="玩家数 requiredPlayers" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox Grid.Row="5" Grid.Column="1" x:Name="MapsReqPlayersBox" Margin="0,0,0,8" TextChanged="MapsFieldChanged"/>
+
+                                <CheckBox Grid.Row="6" Grid.Column="1" x:Name="MapsNominationCheck" Content="允许提名 (nomination = true)"
+                                          Margin="0,4,0,6" Checked="MapsFieldChanged" Unchecked="MapsFieldChanged"/>
+                                <CheckBox Grid.Row="7" Grid.Column="1" x:Name="MapsAdminCheck" Content="仅管理员可预定 (admin = true)"
+                                          Checked="MapsFieldChanged" Unchecked="MapsFieldChanged"/>
+                            </Grid>
+                        </Border>
+
+                        <Border Grid.Column="2" Style="{DynamicResource CardBorder}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" x:Name="MapsEntryPreviewTitle" Text="maps.json 条目实时预览" Style="{DynamicResource SectionTitle}"/>
+
+                                <TextBox Grid.Row="1" x:Name="MapsEntryPreviewBox"
+                                         IsReadOnly="True"
+                                         AcceptsReturn="True"
+                                         VerticalScrollBarVisibility="Auto"
+                                         HorizontalScrollBarVisibility="Auto"
+                                         VerticalContentAlignment="Top"
+                                         FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
+                                         FontSize="12"
+                                         Padding="10,8"/>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </Grid>
+            </TabItem>
+
+            <!-- TAB 6: GitHub Login & Pull Request -->
+            <TabItem x:Name="GitHubTabItem" Header="GitHub / PR">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Top Row: Account Login + Repo Remotes -->
+                    <Grid Grid.Row="0" Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.05*"/>
+                            <ColumnDefinition Width="12"/>
+                            <ColumnDefinition Width="0.95*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <!-- GitHub Login Card -->
+                        <Border Grid.Column="0" Style="{DynamicResource CardBorder}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <Grid Grid.Row="0" Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="GitHub 账号登录（DPAPI 本机加密保存）" Style="{DynamicResource SectionTitle}" Margin="0"/>
+                                    <Border Grid.Column="1" x:Name="GhUserBadge" Background="{DynamicResource PillNeutralBg}" CornerRadius="10" Padding="10,2">
+                                        <TextBlock x:Name="GhUserBadgeText" Text="未登录" FontSize="11.5" FontWeight="SemiBold"/>
+                                    </Border>
+                                </Grid>
+
+                                <Grid Grid.Row="1" Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="60"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Token" Style="{DynamicResource FieldLabel}"/>
+                                    <PasswordBox Grid.Column="1" x:Name="GitHubTokenBox" Margin="0,0,8,0"
+                                                 ToolTip="粘贴 GitHub Personal Access Token（需 repo 权限）"/>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal">
+                                        <Button x:Name="BtnGhLogin" Content="登录验证" Style="{DynamicResource PrimaryButton}" Padding="12,5" Margin="0,0,6,0" Click="GhLogin_Click"/>
+                                        <Button Content="生成 Token" Padding="10,5" Margin="0,0,6,0" Click="GhCreateToken_Click" ToolTip="在浏览器打开 GitHub Token 创建页"/>
+                                        <Button x:Name="BtnGhLogout" Content="退出" Style="{DynamicResource DangerButton}" Padding="10,5" IsEnabled="False" Click="GhLogout_Click"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock Grid.Row="2" x:Name="GhAccountDetailText"
+                                           Text="点击「生成 Token」在浏览器一键创建带 repo 权限的 PAT，粘贴后点击登录验证即可。"
+                                           Foreground="{DynamicResource TextSecondary}" FontSize="11.5" TextTrimming="CharacterEllipsis"/>
+                            </Grid>
+                        </Border>
+
+                        <!-- Git Remote & PR Target Card -->
+                        <Border Grid.Column="2" Style="{DynamicResource CardBorder}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="92"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="82"/>
+                                    <ColumnDefinition Width="88"/>
+                                </Grid.ColumnDefinitions>
+
+                                <Grid Grid.Row="0" Grid.ColumnSpan="4" Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="GitRepoHeaderText" Text="本地 Git 与 PR 目标仓库" Style="{DynamicResource SectionTitle}" Margin="0" TextTrimming="CharacterEllipsis"/>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                        <Button x:Name="BtnSwitchToBaseBranch" Content="切回主分支" Padding="8,3" FontSize="11.5" Margin="0,0,6,0" Visibility="Collapsed" Click="GhSwitchToBaseBranch_Click" ToolTip="将本地仓库切换回目标主分支（如 master），避免在旧 PR 分支上继续修改"/>
+                                        <Button Content="Fetch 上游" Padding="8,3" FontSize="11.5" Margin="0,0,6,0" Click="GhFetchUpstream_Click" ToolTip="从 upstream 拉取最新引用"/>
+                                        <Button Content="刷新状态" Padding="8,3" FontSize="11.5" Click="GhRefreshStatus_Click"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="推送到 (Fork)" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3" x:Name="GhHeadRepoBox" Margin="0,0,0,8"
+                                         ToolTip="你的 Fork 仓库，格式 owner/repo（自动从 origin 识别）"/>
+
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="源仓库 (PR目标)" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox Grid.Row="2" Grid.Column="1" x:Name="GhBaseRepoBox" Margin="0,0,8,0"
+                                         ToolTip="PR 提交目标源仓库，格式 owner/repo（自动从 upstream 识别）"/>
+                                <TextBlock Grid.Row="2" Grid.Column="2" Text="目标分支" Style="{DynamicResource FieldLabel}" HorizontalAlignment="Right"/>
+                                <TextBox Grid.Row="2" Grid.Column="3" x:Name="GhBaseBranchBox" Text="master"/>
+                            </Grid>
+                        </Border>
+                    </Grid>
+
+                    <!-- Bottom Row: Changed Files + Diff | Commit & Create PR -->
+                    <Grid Grid.Row="1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.05*"/>
+                            <ColumnDefinition Width="12"/>
+                            <ColumnDefinition Width="0.95*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Changed Files & Diff -->
+                        <Border Grid.Column="0" Style="{DynamicResource CardBorder}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="1*"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="1.1*"/>
+                                </Grid.RowDefinitions>
+
+                                <Grid Grid.Row="0" Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="GitChangesTitleText" Text="本地变更文件（0 项）" Style="{DynamicResource SectionTitle}" Margin="0"/>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                        <Button Content="全选" Padding="8,3" FontSize="11.5" Margin="0,0,4,0" Click="GhSelectAllChanges_Click"/>
+                                        <Button Content="全不选" Padding="8,3" FontSize="11.5" Click="GhUnselectAllChanges_Click"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <DataGrid Grid.Row="1" x:Name="GitChangesGrid"
+                                          AutoGenerateColumns="False"
+                                          CanUserAddRows="False"
+                                          CanUserDeleteRows="False"
+                                          SelectionMode="Single"
+                                          SelectionChanged="GitChangesGrid_SelectionChanged"
+                                          Margin="0,0,0,8">
+                                    <DataGrid.Columns>
+                                        <DataGridCheckBoxColumn Header="选" Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" Width="38"/>
+                                        <DataGridTextColumn Header="状态" Binding="{Binding StatusLabel}" Width="56" IsReadOnly="True"/>
+                                        <DataGridTextColumn Header="文件路径" Binding="{Binding RelativePath}" Width="*" IsReadOnly="True"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+
+                                <TextBlock Grid.Row="2" Text="文件 Diff 预览（点击上方任意变更文件查看差异）" Style="{DynamicResource FieldLabel}" Margin="0,0,0,4"/>
+
+                                <TextBox Grid.Row="3" x:Name="GitDiffPreviewBox"
+                                         IsReadOnly="True"
+                                         AcceptsReturn="True"
+                                         VerticalScrollBarVisibility="Auto"
+                                         HorizontalScrollBarVisibility="Auto"
+                                         VerticalContentAlignment="Top"
+                                         FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
+                                         FontSize="11.5"
+                                         Padding="8,6"/>
+                            </Grid>
+                        </Border>
+
+                        <!-- PR Form & Push -->
+                        <Border Grid.Column="2" Style="{DynamicResource CardBorder}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="84"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+
+                                <Grid Grid.Row="0" Grid.ColumnSpan="2" Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="提交并创建 Pull Request" Style="{DynamicResource SectionTitle}" Margin="0"/>
+                                    <Button Grid.Column="1" Content="按当前地图填充" Padding="10,3" FontSize="11.5" Click="GhFillPrTemplate_Click"/>
+                                </Grid>
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="推送分支名" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox Grid.Row="1" Grid.Column="1" x:Name="PrBranchBox" Margin="0,0,0,8"/>
+
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="Commit 信息" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox Grid.Row="2" Grid.Column="1" x:Name="PrCommitMsgBox" Margin="0,0,0,8"/>
+
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="PR 标题" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox Grid.Row="3" Grid.Column="1" x:Name="PrTitleBox" Margin="0,0,0,8"/>
+
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="PR 说明" Style="{DynamicResource FieldLabel}" VerticalAlignment="Top" Margin="0,6,8,0"/>
+                                <TextBox Grid.Row="4" Grid.Column="1" x:Name="PrBodyBox"
+                                         AcceptsReturn="True" TextWrapping="Wrap"
+                                         VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"
+                                         Margin="0,0,0,8"/>
+
+                                <WrapPanel Grid.Row="5" Grid.ColumnSpan="2" Margin="0,0,0,10">
+                                    <CheckBox x:Name="ChkAutoCreateBranch" Content="基于目标主分支新建干净 PR 分支（自动隔离旧提交）" IsChecked="True" Margin="0,0,14,4"/>
+                                    <CheckBox x:Name="ChkSwitchBackBranch" Content="推送后切回主分支" IsChecked="True" Margin="0,0,0,4"/>
+                                </WrapPanel>
+
+                                <StackPanel Grid.Row="6" Grid.ColumnSpan="2" Orientation="Horizontal">
+                                    <Button x:Name="BtnCreatePr" Content="提交并推送 PR 到源仓库" Style="{DynamicResource PrimaryButton}"
+                                            Padding="18,8" Click="GhCommitAndPr_Click"/>
+                                </StackPanel>
+
+                                <Border Grid.Row="7" Grid.ColumnSpan="2" x:Name="PrResultBanner"
+                                        Background="{DynamicResource BgCardAlt}" BorderBrush="{DynamicResource AccentSuccess}"
+                                        BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,10,0,0" Visibility="Collapsed">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+                                            <TextBlock x:Name="PrResultTitleText" Text="" FontWeight="SemiBold" FontSize="12.5" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock x:Name="PrResultUrlText" Text="" Foreground="{DynamicResource TextPreviewAction}" FontSize="11.5" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Content="打开 PR" Style="{DynamicResource SuccessButton}" Padding="10,5" Margin="0,0,6,0" Click="OpenLastPr_Click"/>
+                                            <Button Content="复制链接" Padding="10,5" Click="CopyLastPr_Click"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </Grid>
+            </TabItem>
+
+            <!-- TAB 7: Translation Providers & Settings -->
+            <TabItem Header="翻译引擎与设置">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <!-- General -->
+                        <Border Style="{DynamicResource CardBorder}" Margin="0,0,0,10">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="110"/>
+                                    <ColumnDefinition Width="180"/>
+                                    <ColumnDefinition Width="20"/>
+                                    <ColumnDefinition Width="110"/>
+                                    <ColumnDefinition Width="140"/>
+                                    <ColumnDefinition Width="20"/>
+                                    <ColumnDefinition Width="110"/>
+                                    <ColumnDefinition Width="110"/>
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock Grid.Row="0" Grid.ColumnSpan="8" Text="常规翻译设置" Style="{DynamicResource SectionTitle}"/>
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="翻译引擎" Style="{DynamicResource FieldLabel}"/>
+                                <ComboBox Grid.Row="1" Grid.Column="1" x:Name="SettingsProviderCombo">
+                                    <ComboBoxItem Content="auto"/>
+                                    <ComboBoxItem Content="bing"/>
+                                    <ComboBoxItem Content="youdao"/>
+                                    <ComboBoxItem Content="baidu"/>
+                                    <ComboBoxItem Content="tencent"/>
+                                    <ComboBoxItem Content="mymemory"/>
+                                    <ComboBoxItem Content="openai"/>
+                                </ComboBox>
+
+                                <TextBlock Grid.Row="1" Grid.Column="3" Text="目标语言" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox Grid.Row="1" Grid.Column="4" x:Name="TargetLangBox"/>
+
+                                <TextBlock Grid.Row="1" Grid.Column="6" Text="请求间隔 (ms)" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox Grid.Row="1" Grid.Column="7" x:Name="DelayMsBox"/>
+
+                                <StackPanel Grid.Row="2" Grid.ColumnSpan="8" Orientation="Horizontal" Margin="0,12,0,0">
+                                    <CheckBox x:Name="AutoPunctuationCheck" Content="自动将中文标点转为英文标点" Margin="0,0,20,0"/>
+                                    <TextBlock Text="修改已有配置文件时直接覆写源文件（不生成 .bak）" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- Network Proxy -->
+                        <Border Style="{DynamicResource CardBorder}" Margin="0,0,0,10">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <Grid Grid.Row="0" Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="网络代理设置（作用于在线翻译、GitHub 登录/PR 与 Git 推送）" Style="{DynamicResource SectionTitle}" Margin="0"/>
+                                    <TextBlock Grid.Column="1" x:Name="ProxyPreviewText" Text="当前模式: 跟随系统代理"
+                                               Foreground="{DynamicResource TextPreviewAction}" FontSize="12" VerticalAlignment="Center"/>
+                                </Grid>
+
+                                <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,10">
+                                    <RadioButton x:Name="RbProxySystem" Content="跟随系统代理" GroupName="ProxyMode" Margin="0,0,20,0" Checked="ProxyModeRadio_Checked"/>
+                                    <RadioButton x:Name="RbProxyNone" Content="直连（不使用代理）" GroupName="ProxyMode" Margin="0,0,20,0" Checked="ProxyModeRadio_Checked"/>
+                                    <RadioButton x:Name="RbProxyCustom" Content="自定义代理" GroupName="ProxyMode" Checked="ProxyModeRadio_Checked"/>
+                                </StackPanel>
+
+                                <Grid Grid.Row="2" Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="108"/>
+                                        <ColumnDefinition Width="14"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="180"/>
+                                        <ColumnDefinition Width="14"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="86"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <TextBlock Grid.Column="0" Text="协议" Style="{DynamicResource FieldLabel}"/>
+                                    <ComboBox Grid.Column="1" x:Name="ProxyProtocolCombo" SelectionChanged="ProxyFieldChanged">
+                                        <ComboBoxItem Content="http"/>
+                                        <ComboBoxItem Content="https"/>
+                                        <ComboBoxItem Content="socks5"/>
+                                    </ComboBox>
+
+                                    <TextBlock Grid.Column="3" Text="地址" Style="{DynamicResource FieldLabel}"/>
+                                    <TextBox Grid.Column="4" x:Name="ProxyHostBox" TextChanged="ProxyHostBox_TextChanged"
+                                             ToolTip="例如 127.0.0.1（也可直接粘贴完整地址如 http://127.0.0.1:7890 自动拆分）"/>
+
+                                    <TextBlock Grid.Column="6" Text="端口" Style="{DynamicResource FieldLabel}"/>
+                                    <TextBox Grid.Column="7" x:Name="ProxyPortBox" TextChanged="ProxyFieldChanged" ToolTip="例如 7890 / 7897 / 10808"/>
+
+                                    <StackPanel Grid.Column="9" Orientation="Horizontal">
+                                        <Button x:Name="BtnTestProxy" Content="测试连通性" Margin="0,0,8,0" Click="TestProxy_Click"/>
+                                        <Button Content="应用并保存代理" Style="{DynamicResource PrimaryButton}" Click="SaveProxy_Click"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock Grid.Row="3" x:Name="ProxyTestResultText"
+                                           Text="点击「测试连通性」将同时检测 GitHub API 与 Bing 翻译的连通状态和延迟。"
+                                           Foreground="{DynamicResource TextSecondary}" FontSize="12" TextWrapping="Wrap"/>
+                            </Grid>
+                        </Border>
+
+                        <!-- Git Environment & Installation -->
+                        <Border Style="{DynamicResource CardBorder}" Margin="0,0,0,10">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="Git 环境管理（用于「GitHub / PR」本地提交与推送）" Style="{DynamicResource SectionTitle}" Margin="0,0,0,4"/>
+                                    <TextBlock x:Name="GitInstallStatusText" Text="正在检测本机 Git 环境..."
+                                               Foreground="{DynamicResource TextSecondary}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="BtnInstallGitWinget" Content="一键安装 Git (winget)" Style="{DynamicResource PrimaryButton}"
+                                            Margin="0,0,6,0" Click="InstallGitWinget_Click" ToolTip="通过 Windows 自带 winget 自动安装 Git for Windows"/>
+                                    <Button x:Name="BtnDownloadGitInstaller" Content="下载安装包" Margin="0,0,6,0" Click="DownloadGitInstaller_Click"
+                                            ToolTip="通过当前代理直接下载官方最新 64 位安装包并启动安装"/>
+                                    <Button Content="官网下载" Margin="0,0,6,0" Click="OpenGitWebsite_Click"/>
+                                    <Button Content="重新检测" Click="RecheckGit_Click"/>
+                                </StackPanel>
+
+                                <TextBlock Grid.Row="1" Grid.ColumnSpan="2" x:Name="GitInstallHintText" Margin="0,8,0,0"
+                                           Text="提示：安装完成后无需重启软件，点击「重新检测」即可立即生效；提交用户名/邮箱与代理均由软件自动接管，无需手动配置 Git。"
+                                           Foreground="{DynamicResource TextMuted}" FontSize="11.5" TextWrapping="Wrap"/>
+                            </Grid>
+                        </Border>
+
+                        <!-- Fork & Clone Remote Repo -->
+                        <Border Style="{DynamicResource CardBorder}" Margin="0,0,0,10">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="90"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock Grid.Row="0" Grid.ColumnSpan="3"
+                                           Text="Fork 并克隆远端配置仓库（自动关联 origin / upstream 与 2001 配置目录）"
+                                           Style="{DynamicResource SectionTitle}"/>
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="远端源仓库" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" x:Name="ForkSourceRepoBox"
+                                         Text="https://github.com/fyscs/cs2" Margin="0,0,0,8"
+                                         ToolTip="要 Fork 并克隆的源仓库地址，默认 https://github.com/fyscs/cs2"/>
+
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="本地保存位置" Style="{DynamicResource FieldLabel}"/>
+                                <TextBox Grid.Row="2" Grid.Column="1" x:Name="ForkSaveDirBox" Margin="0,0,8,8"
+                                         ToolTip="选择保存文件夹，将在其下克隆仓库目录（例如选 D:\0_Configs 将克隆到 D:\0_Configs\cs2）"/>
+                                <StackPanel Grid.Row="2" Grid.Column="2" Orientation="Horizontal" Margin="0,0,0,8">
+                                    <Button Content="浏览" Padding="12,5" Margin="0,0,6,0" Click="BrowseForkSaveDir_Click"/>
+                                    <Button x:Name="BtnForkAndClone" Content="Fork 并克隆" Style="{DynamicResource PrimaryButton}"
+                                            Padding="14,5" Click="ForkAndClone_Click"/>
+                                </StackPanel>
+
+                                <TextBlock Grid.Row="3" Grid.ColumnSpan="3" x:Name="ForkCloneStatusText"
+                                           Text="提示：需先在「GitHub / PR」页登录 GitHub 并确保已安装 Git；Fork 与克隆均自动走当前设置的网络代理。"
+                                           Foreground="{DynamicResource TextSecondary}" FontSize="12" TextWrapping="Wrap"/>
+                            </Grid>
+                        </Border>
+
+                        <!-- Credentials Grid -->
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="12"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Baidu & Tencent -->
+                            <Border Grid.Column="0" Style="{DynamicResource CardBorder}">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="115"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <TextBlock Grid.Row="0" Grid.ColumnSpan="2" Text="百度翻译 / 腾讯云机器翻译（可选）" Style="{DynamicResource SectionTitle}"/>
+
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="百度 APPID" Style="{DynamicResource FieldLabel}"/>
+                                    <TextBox Grid.Row="1" Grid.Column="1" x:Name="BaiduAppIdBox" Margin="0,0,0,8"/>
+
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="百度密钥 Secret" Style="{DynamicResource FieldLabel}"/>
+                                    <TextBox Grid.Row="2" Grid.Column="1" x:Name="BaiduSecretBox" Margin="0,0,0,12"/>
+
+                                    <TextBlock Grid.Row="3" Grid.Column="0" Text="腾讯 SecretId" Style="{DynamicResource FieldLabel}"/>
+                                    <TextBox Grid.Row="3" Grid.Column="1" x:Name="TencentIdBox" Margin="0,0,0,8"/>
+
+                                    <TextBlock Grid.Row="4" Grid.Column="0" Text="腾讯 SecretKey" Style="{DynamicResource FieldLabel}"/>
+                                    <TextBox Grid.Row="4" Grid.Column="1" x:Name="TencentKeyBox" Margin="0,0,0,8"/>
+
+                                    <TextBlock Grid.Row="5" Grid.Column="0" Text="腾讯 Region" Style="{DynamicResource FieldLabel}"/>
+                                    <TextBox Grid.Row="5" Grid.Column="1" x:Name="TencentRegionBox"/>
+                                </Grid>
+                            </Border>
+
+                            <!-- OpenAI / DeepSeek & MyMemory -->
+                            <Border Grid.Column="2" Style="{DynamicResource CardBorder}">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="115"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <TextBlock Grid.Row="0" Grid.ColumnSpan="2" Text="OpenAI 兼容（DeepSeek 等）与 MyMemory" Style="{DynamicResource SectionTitle}"/>
+
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Endpoint URL" Style="{DynamicResource FieldLabel}"/>
+                                    <TextBox Grid.Row="1" Grid.Column="1" x:Name="OpenAiEndpointBox" Margin="0,0,0,8"/>
+
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="模型 Model" Style="{DynamicResource FieldLabel}"/>
+                                    <TextBox Grid.Row="2" Grid.Column="1" x:Name="OpenAiModelBox" Margin="0,0,0,8"/>
+
+                                    <TextBlock Grid.Row="3" Grid.Column="0" Text="API Key" Style="{DynamicResource FieldLabel}"/>
+                                    <TextBox Grid.Row="3" Grid.Column="1" x:Name="OpenAiKeyBox" Margin="0,0,0,12"/>
+
+                                    <TextBlock Grid.Row="4" Grid.Column="0" Text="MyMemory 邮箱" Style="{DynamicResource FieldLabel}"/>
+                                    <TextBox Grid.Row="4" Grid.Column="1" x:Name="MyMemoryEmailBox" ToolTip="可选，填写邮箱可提高 MyMemory 免费额度"/>
+                                </Grid>
+                            </Border>
+                        </Grid>
+
+                        <!-- Cache & Save -->
+                        <Border Style="{DynamicResource CardBorder}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock x:Name="CacheStatsText" Text="缓存统计加载中..." FontWeight="Medium"/>
+                                    <TextBlock x:Name="ConfigPathText" Text="" Foreground="{DynamicResource TextSecondary}" FontSize="11.5" Margin="0,2,0,0"/>
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Content="打开数据目录" Margin="0,0,8,0" Click="OpenDataDir_Click"/>
+                                    <Button Content="清空翻译缓存" Style="{DynamicResource DangerButton}" Margin="0,0,12,0" Click="ClearCache_Click"/>
+                                    <Button Content="保存全部设置" Style="{DynamicResource PrimaryButton}" Click="SaveSettings_Click"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- TAB 5: Appearance & Theme -->
+            <TabItem Header="外观与主题">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <!-- Theme Mode -->
+                        <Border Style="{DynamicResource CardBorder}" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="主题模式" Style="{DynamicResource SectionTitle}"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,2,0,6">
+                                    <RadioButton x:Name="RbThemeDark" Content="深色模式 (Dark)" GroupName="ThemeMode" Margin="0,0,24,0" Checked="ThemeModeRadio_Checked"/>
+                                    <RadioButton x:Name="RbThemeLight" Content="浅色模式 (Light)" GroupName="ThemeMode" Margin="0,0,24,0" Checked="ThemeModeRadio_Checked"/>
+                                    <RadioButton x:Name="RbThemeCustom" Content="自定义颜色 (Custom)" GroupName="ThemeMode" Checked="ThemeModeRadio_Checked"/>
+                                </StackPanel>
+                                <TextBlock Text="切换主题即时生效，系统标题栏颜色也会随背景亮度自动适配。" Foreground="{DynamicResource TextSecondary}" FontSize="12"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Preset Themes -->
+                        <Border Style="{DynamicResource CardBorder}" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="一键配色方案（点击即可套用并继续微调）" Style="{DynamicResource SectionTitle}"/>
+                                <WrapPanel x:Name="ThemePresetsPanel"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Custom Color Controls -->
+                        <Border Style="{DynamicResource CardBorder}" Margin="0,0,0,10">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="150"/>
+                                    <ColumnDefinition Width="42"/>
+                                    <ColumnDefinition Width="140"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock Grid.Row="0" Grid.ColumnSpan="5" Text="自定义颜色（修改后自动切换为自定义主题并实时预览）" Style="{DynamicResource SectionTitle}"/>
+
+                                <!-- WindowBg -->
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="窗口背景色" Style="{DynamicResource FieldLabel}"/>
+                                <Border Grid.Row="1" Grid.Column="1" x:Name="SwatchWindowBg" Width="28" Height="28" CornerRadius="6"
+                                        BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" Cursor="Hand"
+                                        Margin="0,0,8,8" MouseLeftButtonUp="PickWindowBg_Click"/>
+                                <TextBox Grid.Row="1" Grid.Column="2" x:Name="HexWindowBgBox" Margin="0,0,8,8" TextChanged="CustomHexBox_TextChanged"/>
+                                <Button Grid.Row="1" Grid.Column="3" Content="选色" Padding="12,5" Margin="0,0,12,8" Click="PickWindowBg_Click"/>
+                                <TextBlock Grid.Row="1" Grid.Column="4" Text="主窗口底层背景与表格奇数行背景" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,0,8"/>
+
+                                <!-- CardBg -->
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="卡片表面色" Style="{DynamicResource FieldLabel}"/>
+                                <Border Grid.Row="2" Grid.Column="1" x:Name="SwatchCardBg" Width="28" Height="28" CornerRadius="6"
+                                        BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" Cursor="Hand"
+                                        Margin="0,0,8,8" MouseLeftButtonUp="PickCardBg_Click"/>
+                                <TextBox Grid.Row="2" Grid.Column="2" x:Name="HexCardBgBox" Margin="0,0,8,8" TextChanged="CustomHexBox_TextChanged"/>
+                                <Button Grid.Row="2" Grid.Column="3" Content="选色" Padding="12,5" Margin="0,0,12,8" Click="PickCardBg_Click"/>
+                                <TextBlock Grid.Row="2" Grid.Column="4" Text="卡片容器、表头与选中标签背景（同时自动推导边框与悬停色）" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,0,8"/>
+
+                                <!-- InputBg -->
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="输入框与日志底色" Style="{DynamicResource FieldLabel}"/>
+                                <Border Grid.Row="3" Grid.Column="1" x:Name="SwatchInputBg" Width="28" Height="28" CornerRadius="6"
+                                        BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" Cursor="Hand"
+                                        Margin="0,0,8,8" MouseLeftButtonUp="PickInputBg_Click"/>
+                                <TextBox Grid.Row="3" Grid.Column="2" x:Name="HexInputBgBox" Margin="0,0,8,8" TextChanged="CustomHexBox_TextChanged"/>
+                                <Button Grid.Row="3" Grid.Column="3" Content="选色" Padding="12,5" Margin="0,0,12,8" Click="PickInputBg_Click"/>
+                                <TextBlock Grid.Row="3" Grid.Column="4" Text="文本框、下拉框、预览框与运行日志背景" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,0,8"/>
+
+                                <!-- Accent -->
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="主题强调色" Style="{DynamicResource FieldLabel}"/>
+                                <Border Grid.Row="4" Grid.Column="1" x:Name="SwatchAccent" Width="28" Height="28" CornerRadius="6"
+                                        BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" Cursor="Hand"
+                                        Margin="0,0,8,8" MouseLeftButtonUp="PickAccent_Click"/>
+                                <TextBox Grid.Row="4" Grid.Column="2" x:Name="HexAccentBox" Margin="0,0,8,8" TextChanged="CustomHexBox_TextChanged"/>
+                                <Button Grid.Row="4" Grid.Column="3" Content="选色" Padding="12,5" Margin="0,0,12,8" Click="PickAccent_Click"/>
+                                <TextBlock Grid.Row="4" Grid.Column="4" Text="主按钮、进度条、选中行与标签高亮色（按钮文字自动适配深浅）" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,0,8"/>
+
+                                <!-- Text -->
+                                <TextBlock Grid.Row="5" Grid.Column="0" Text="主文字颜色" Style="{DynamicResource FieldLabel}"/>
+                                <Border Grid.Row="5" Grid.Column="1" x:Name="SwatchText" Width="28" Height="28" CornerRadius="6"
+                                        BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" Cursor="Hand"
+                                        Margin="0,0,8,10" MouseLeftButtonUp="PickText_Click"/>
+                                <TextBox Grid.Row="5" Grid.Column="2" x:Name="HexTextBox" Margin="0,0,8,10" TextChanged="CustomHexBox_TextChanged"/>
+                                <Button Grid.Row="5" Grid.Column="3" Content="选色" Padding="12,5" Margin="0,0,12,10" Click="PickText_Click"/>
+                                <TextBlock Grid.Row="5" Grid.Column="4" Text="主要标题与正文颜色（次要文字与提示文字自动柔和混色）" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,0,10"/>
+
+                                <StackPanel Grid.Row="6" Grid.ColumnSpan="5" Orientation="Horizontal" Margin="0,4,0,0">
+                                    <Button Content="保存主题设置" Style="{DynamicResource PrimaryButton}" Margin="0,0,8,0" Click="SaveTheme_Click"/>
+                                    <Button Content="重置为默认深色" Margin="0,0,8,0" Click="ResetThemeDark_Click"/>
+                                    <Button Content="重置为默认浅色" Click="ResetThemeLight_Click"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+        </Grid>
+    </Grid>
+</Window>

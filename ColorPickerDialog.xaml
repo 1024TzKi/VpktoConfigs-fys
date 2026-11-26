@@ -1,0 +1,80 @@
+<Window x:Class="VpkToConfigs.ColorPickerDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="选择颜色"
+        Width="400" Height="420"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource BgWindow}">
+
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Live Preview + Hex -->
+        <Border Grid.Row="0" Style="{DynamicResource CardBorder}" Margin="0,0,0,12" Padding="12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="68"/>
+                    <ColumnDefinition Width="12"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <Border x:Name="PreviewSwatch" Grid.Column="0" Height="48" CornerRadius="8"
+                        BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"/>
+
+                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                    <TextBlock Text="十六进制颜色值 (HEX)" Style="{DynamicResource FieldLabel}" Margin="0,0,0,4"/>
+                    <TextBox x:Name="HexBox" TextChanged="HexBox_TextChanged"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- RGB Sliders -->
+        <Border Grid.Row="1" Style="{DynamicResource CardBorder}" Margin="0,0,0,12" Padding="12">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="26"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="38"/>
+                </Grid.ColumnDefinitions>
+
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="R" FontWeight="SemiBold" Foreground="#EF4444" VerticalAlignment="Center"/>
+                <Slider Grid.Row="0" Grid.Column="1" x:Name="SliderR" Minimum="0" Maximum="255" VerticalAlignment="Center" Margin="4,4" ValueChanged="Slider_ValueChanged"/>
+                <TextBlock Grid.Row="0" Grid.Column="2" x:Name="ValR" Text="0" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="G" FontWeight="SemiBold" Foreground="#10B981" VerticalAlignment="Center"/>
+                <Slider Grid.Row="1" Grid.Column="1" x:Name="SliderG" Minimum="0" Maximum="255" VerticalAlignment="Center" Margin="4,4" ValueChanged="Slider_ValueChanged"/>
+                <TextBlock Grid.Row="1" Grid.Column="2" x:Name="ValG" Text="0" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+
+                <TextBlock Grid.Row="2" Grid.Column="0" Text="B" FontWeight="SemiBold" Foreground="#3B82F6" VerticalAlignment="Center"/>
+                <Slider Grid.Row="2" Grid.Column="1" x:Name="SliderB" Minimum="0" Maximum="255" VerticalAlignment="Center" Margin="4,4" ValueChanged="Slider_ValueChanged"/>
+                <TextBlock Grid.Row="2" Grid.Column="2" x:Name="ValB" Text="0" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+            </Grid>
+        </Border>
+
+        <!-- Quick Swatches -->
+        <Border Grid.Row="2" Style="{DynamicResource CardBorder}" Padding="10">
+            <StackPanel>
+                <TextBlock Text="常用色板" Style="{DynamicResource FieldLabel}" Margin="0,0,0,8"/>
+                <WrapPanel x:Name="SwatchesPanel"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Buttons -->
+        <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button Content="取消" Margin="0,0,8,0" Click="Cancel_Click"/>
+            <Button Content="确定" Style="{DynamicResource PrimaryButton}" Padding="20,7" Click="Ok_Click"/>
+        </StackPanel>
+    </Grid>
+</Window>

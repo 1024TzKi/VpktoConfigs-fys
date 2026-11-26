@@ -1,0 +1,332 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json.Nodes;
+using System.Threading.Tasks;
+using VpkToConfigs.Core;
+
+namespace VpkToConfigs;
+
+internal static class CliRunner
+{
+    public static async Task<int> RunAsync(string[] args)
+    {
+        if (args.Any(a => a is "--help" or "-h" or "/?"))
+        {
+            Usage();
+            return 0;
+        }
+
+        var options = Options.Parse(args);
+
+        if (options is null)
+        {
+            Usage();
+            return 1;
+        }
+
+        NetworkHelper.ApplyProxy(AppSettings.Load().Proxy);
+
+        Console.WriteLine($"VpkToConfigs - {options.Provider} -> {options.TargetLanguage}");
+
+        var (resolved, warning, isVpk) = MapExtractor.ResolveInputPath(options.Input);
+
+        if (warning is not null)
+        {
+            Console.WriteLine(warning);
+        }
+
+        if (resolved is null)
+        {
+            Console.Error.WriteLine($"无效输入: {options.Input}");
+            return 1;
+        }
+
+        var resolvedOptions = new Options
+        {
+            Input = resolved,
+            Output = options.Output,
+            Provider = options.Provider,
+            Key = options.Key,
+            Endpoint = options.Endpoint,
+            Model = options.Model,
+            TargetLanguage = options.TargetLanguage,
+            Email = options.Email,
+            AppId = options.AppId,
+            Secret = options.Secret,
+            SecretId = options.SecretId,
+            SecretKey = options.SecretKey,
+            Region = options.Region,
+            Repo = options.Repo,
+            MapName = options.MapName,
+            Author = options.Author,
+            Force = options.Force,
+            DelayMs = options.DelayMs,
+            DryRun = options.DryRun,
+            NoBackup = options.NoBackup,
+            Quiet = options.Quiet,
+        };
+
+        return isVpk
+            ? await RunVpkAsync(resolvedOptions)
+            : await RunJsoncAsync(resolvedOptions);
+    }
+
+    private static async Task<int> RunJsoncAsync(Options options)
+    {
+        var text = await File.ReadAllTextAsync(options.Input);
+        var (header, json) = TextHelper.SplitHeader(text);
+
+        JsonObject root;
+
+        try
+        {
+            root = JsonNode.Parse(json)?.AsObject() ?? throw new InvalidDataException("empty json");
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine($"不是有效的 jsonc（也不是 vpk）：{e.Message}");
+            return 1;
+        }
+
+        var todo = new List<string>();
+
+        foreach (var (_, value) in root)
+        {
+            if (value is JsonObject entry && entry["translation"] is JsonValue translation)
+            {
+                var source = translation.GetValue<string>();
+
+                if (TextHelper.NeedsTranslation(source))
+                {
+                    todo.Add(source);
+                }
+            }
+        }
+
+        Console.WriteLine($"{root.Count} entries, {todo.Distinct(StringComparer.Ordinal).Count()} need translation");
+
+        if (todo.Count == 0)
+        {
+            var changed = TextHelper.NormalizeAll(root);
+            var outputPath = options.Output is not null && Directory.Exists(options.Output)
+                ? Path.Combine(options.Output, Path.GetFileName(options.Input))
+                : options.Output ?? options.Input;
+
+            if (options.DryRun)
+            {
+                Console.WriteLine(changed ? "(dry run) 检测到可规范化的中文标点，未写入文件。" : "(dry run) 没有需要修改的内容。");
+                return 0;
+            }
+
+            if (changed || Path.GetFullPath(outputPath) != Path.GetFullPath(options.Input))
+            {
+                if (Path.GetFullPath(outputPath) == Path.GetFullPath(options.Input) && !options.NoBackup)
+                {
+                    File.Copy(options.Input, options.Input + ".bak", overwrite: true);
+                    Console.WriteLine($"Backup: {options.Input}.bak");
+                }
+
+                await TextHelper.WriteJsoncAsync(outputPath, header, root, Console.WriteLine);
+                Console.WriteLine("已把中文标点替换为英文标点。");
+            }
+            else
+            {
+                Console.WriteLine("没有需要修改的内容。");
+            }
+
+            return 0;
+        }
+
+        var summary = await Translator.TranslateAllAsync(options, todo, log: Console.WriteLine);
+
+        if (options.DryRun)
+        {
+            Console.WriteLine($"(dry run) {summary.Translated.Count} translated, {summary.Failed} failed, nothing written");
+            return summary.Failed == 0 ? 0 : 2;
+        }
+
+        foreach (var (_, value) in root)
+        {
+            if (value is not JsonObject entry || entry["translation"] is not JsonValue translation)
+            {
+                continue;
+            }
+
+            var source = translation.GetValue<string>();
+            var valueText = summary.Translated.TryGetValue(source, out var result)
+                ? TextHelper.RestoreMarkup(source, result)
+                : source;
+            entry["translation"] = JsonValue.Create(TextHelper.NormalizePunctuation(valueText));
+        }
+
+        var output = options.Output is not null && Directory.Exists(options.Output)
+            ? Path.Combine(options.Output, Path.GetFileName(options.Input))
+            : options.Output ?? options.Input;
+
+        if (Path.GetFullPath(output) == Path.GetFullPath(options.Input) && !options.NoBackup)
+        {
+            var backup = options.Input + ".bak";
+            File.Copy(options.Input, backup, overwrite: true);
+            Console.WriteLine($"Backup: {backup}");
+        }
+
+        await TextHelper.WriteJsoncAsync(output, header, root, Console.WriteLine);
+        Console.WriteLine($"Done: {summary.Translated.Count - summary.Failed}/{summary.Translated.Count} translated, {summary.Failed} failed.");
+        return summary.Failed == 0 ? 0 : 2;
+    }
+
+    private static async Task<int> RunVpkAsync(Options options)
+    {
+        Console.WriteLine("输入是 vpk，先按 VpkTrans 的规则提取英文文本 ...");
+
+        MapExtraction extraction;
+
+        try
+        {
+            extraction = MapExtractor.Extract(options.Input, Console.WriteLine);
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine("解析 vpk 失败：" + e.Message);
+            return 1;
+        }
+
+        if (extraction.Entries.Count == 0)
+        {
+            Console.WriteLine("这个 vpk 里没有找到 say 文本。");
+            return 0;
+        }
+
+        Console.WriteLine($"合并 {extraction.Sources} 个地图包，得到 {extraction.Entries.Count} 条文本");
+        Console.WriteLine("  -> " + string.Join(", ", extraction.MapNames));
+
+        var settings = AppSettings.Load();
+        var repo = ResolveRepo(options, settings);
+
+        if (repo is not null)
+        {
+            Console.WriteLine($"配置仓库: {repo}");
+        }
+
+        var authors = repo is null ? [] : ResolveAuthors(options);
+
+        var todo = extraction.Entries.Select(x => x.Value).Where(TextHelper.NeedsTranslation).ToList();
+        var summary = await Translator.TranslateAllAsync(options, todo, log: Console.WriteLine);
+
+        var root = new JsonObject();
+
+        foreach (var (key, value) in extraction.Entries)
+        {
+            var text = summary.Translated.TryGetValue(value, out var zh) ? zh : value;
+            root[key] = new JsonObject { ["translation"] = TextHelper.NormalizePunctuation(text) };
+        }
+
+        var map = options.MapName ?? extraction.PrimaryName;
+
+        if (options.DryRun)
+        {
+            Console.WriteLine($"(dry run) map={map}, {summary.Translated.Count - summary.Failed}/{summary.Translated.Count} translated, nothing written");
+            return summary.Failed == 0 ? 0 : 2;
+        }
+
+        if (repo is not null)
+        {
+            Console.WriteLine();
+            Console.WriteLine("写入配置仓库 ...");
+            RepoWriter.Write(repo, map, root, TextHelper.Header(), authors, settings.MapsDefaults, settings.RewardsDefaults, log: Console.WriteLine, cfgOverrides: settings.MapCfgDefaults);
+        }
+        else
+        {
+            string outputPath;
+
+            if (options.Output is null)
+            {
+                outputPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), map + ".jsonc");
+            }
+            else if (options.Output.EndsWith(".jsonc", StringComparison.OrdinalIgnoreCase))
+            {
+                outputPath = options.Output;
+            }
+            else
+            {
+                outputPath = Path.Combine(options.Output, map + ".jsonc");
+            }
+
+            await TextHelper.WriteJsoncAsync(outputPath, TextHelper.Header(), root, Console.WriteLine);
+        }
+
+        Console.WriteLine($"Done: {summary.Translated.Count - summary.Failed}/{summary.Translated.Count} translated, {summary.Failed} failed.");
+        return summary.Failed == 0 ? 0 : 2;
+    }
+
+    private static string? ResolveRepo(Options options, AppSettings settings)
+    {
+        if (options.Repo is not null)
+        {
+            if (RepoWriter.IsValid(options.Repo))
+            {
+                return Path.GetFullPath(options.Repo);
+            }
+
+            Console.Error.WriteLine($"× 不是有效的配置仓库（需要同时有 sharp\\configs 和 csgo\\cfg\\map-configs）: {options.Repo}");
+            return null;
+        }
+
+        if (settings.Repo is not null && RepoWriter.IsValid(settings.Repo))
+        {
+            return settings.Repo;
+        }
+
+        return null;
+    }
+
+    private static long[] ResolveAuthors(Options options)
+    {
+        if (options.Author is not null)
+        {
+            var parsed = TextHelper.ParseAuthors(options.Author);
+
+            if (parsed is null)
+            {
+                Console.Error.WriteLine("× --author 不是合法的 SteamID64，已跳过作者填写");
+                return [];
+            }
+
+            return parsed;
+        }
+
+        return [];
+    }
+
+    private static void Usage()
+    {
+        Console.WriteLine("""
+            VpkToConfigs v2.0 (GUI + CLI)
+            直接双击运行启动图形界面；或传入命令行参数进入 CLI 模式：
+
+            Usage: VpkToConfigs.exe <file.jsonc | xxx_dir.vpk | folder> [output] [options]
+
+              --cli               强制使用命令行模式
+              --provider <name>   auto (default) | bing | youdao | baidu | tencent | mymemory | openai
+              --appid <id>        baidu appid (env BAIDU_APPID)
+              --secret <key>      baidu secret key (env BAIDU_SECRET)
+              --secret-id <id>    tencent secret id (env TENCENT_SECRET_ID)
+              --secret-key <key>  tencent secret key (env TENCENT_SECRET_KEY)
+              --region <name>     tencent region (default ap-guangzhou)
+              --key <api-key>     openai provider key (env VPKTRANSLATE_KEY)
+              --endpoint <url>    openai compatible endpoint (default https://api.deepseek.com/v1)
+              --model <name>      model for openai provider (default deepseek-chat)
+              --lang <code>       target language (default zh-CN)
+              --email <address>   mymemory contact email
+              --repo <path>       cs2\2001 repository root
+              --author <ids>      author SteamID64, comma separated
+              --map <name>        override the map name taken from the vpk
+              --delay <ms>        delay between requests (default 250)
+              --dry               translate but do not write files
+              --no-backup         do not create <file>.bak when writing in place
+              --quiet             do not print every translated line
+            """);
+    }
+}

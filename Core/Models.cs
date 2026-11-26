@@ -1,0 +1,844 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace VpkToConfigs.Core;
+
+internal sealed class WorkshopMapInfo
+{
+    public required string FolderPath { get; init; }
+    public required string FolderName { get; init; }
+    public required string VpkPath { get; init; }
+    public required string Title { get; init; }
+    public bool HasPublishTitle { get; init; }
+    public long PublishTimeUnix { get; init; }
+    public string PublishTimeText { get; init; } = string.Empty;
+
+    public string Subtitle => string.IsNullOrWhiteSpace(PublishTimeText)
+        ? FolderName
+        : $"{FolderName}  ·  {PublishTimeText}";
+}
+
+internal sealed class MapExtraction
+{
+    public required string PrimaryName { get; init; }
+    public required int Sources { get; init; }
+    public required List<string> MapNames { get; init; }
+    public required List<KeyValuePair<string, string>> Entries { get; init; }
+}
+
+internal sealed class MapsEntryDefaults
+{
+    public bool Admin { get; set; }
+    public string CertainTimes { get; set; } = "-1";
+    public int Cooldown { get; set; } = 100;
+    public bool Nomination { get; set; } = true;
+    public int Price { get; set; } = 300;
+    public int RequiredOnline { get; set; } = -1;
+    public int RequiredPlayers { get; set; } = -1;
+
+    public int[] ParseCertainTimes()
+    {
+        var parts = CertainTimes.Split([',', '，', ';', ' '], StringSplitOptions.RemoveEmptyEntries);
+        var list = new List<int>();
+
+        foreach (var part in parts)
+        {
+            if (int.TryParse(part.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var val))
+            {
+                list.Add(val);
+            }
+        }
+
+        return list.Count > 0 ? [.. list] : [-1];
+    }
+
+    public MapsEntryDefaults Clone() => new()
+    {
+        Admin = Admin,
+        CertainTimes = CertainTimes,
+        Cooldown = Cooldown,
+        Nomination = Nomination,
+        Price = Price,
+        RequiredOnline = RequiredOnline,
+        RequiredPlayers = RequiredPlayers,
+    };
+}
+
+internal sealed class RewardDefaults
+{
+    public int StageCount { get; set; } = 1;
+    public int RankPasses { get; set; } = 8;
+    public int RankDamage { get; set; } = 18000;
+    public double RankIntern { get; set; } = 0.4;
+    public int EconPasses { get; set; } = 4;
+    public int EconDamage { get; set; } = 24000;
+    public double EconIntern { get; set; } = 0.32;
+
+    public RewardDefaults Clone() => new()
+    {
+        StageCount = StageCount,
+        RankPasses = RankPasses,
+        RankDamage = RankDamage,
+        RankIntern = RankIntern,
+        EconPasses = EconPasses,
+        EconDamage = EconDamage,
+        EconIntern = EconIntern,
+    };
+}
+
+internal sealed class RewardStageRow : INotifyPropertyChanged
+{
+    private int stage;
+    private int rankPasses = 8;
+    private int rankDamage = 18000;
+    private double rankIntern = 0.4;
+    private int econPasses = 4;
+    private int econDamage = 24000;
+    private double econIntern = 0.32;
+
+    public int Stage
+    {
+        get => stage;
+        set { if (stage != value) { stage = value; OnPropertyChanged(); } }
+    }
+
+    public int RankPasses
+    {
+        get => rankPasses;
+        set { if (rankPasses != value) { rankPasses = value; OnPropertyChanged(); } }
+    }
+
+    public int RankDamage
+    {
+        get => rankDamage;
+        set { if (rankDamage != value) { rankDamage = value; OnPropertyChanged(); } }
+    }
+
+    public double RankIntern
+    {
+        get => rankIntern;
+        set { if (Math.Abs(rankIntern - value) > 1e-9) { rankIntern = value; OnPropertyChanged(); } }
+    }
+
+    public int EconPasses
+    {
+        get => econPasses;
+        set { if (econPasses != value) { econPasses = value; OnPropertyChanged(); } }
+    }
+
+    public int EconDamage
+    {
+        get => econDamage;
+        set { if (econDamage != value) { econDamage = value; OnPropertyChanged(); } }
+    }
+
+    public double EconIntern
+    {
+        get => econIntern;
+        set { if (Math.Abs(econIntern - value) > 1e-9) { econIntern = value; OnPropertyChanged(); } }
+    }
+
+    public static RewardStageRow FromDefaults(int stageNumber, RewardDefaults defaults) => new()
+    {
+        Stage = stageNumber,
+        RankPasses = defaults.RankPasses,
+        RankDamage = defaults.RankDamage,
+        RankIntern = defaults.RankIntern,
+        EconPasses = defaults.EconPasses,
+        EconDamage = defaults.EconDamage,
+        EconIntern = defaults.EconIntern,
+    };
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+        => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+}
+
+internal sealed class BossCounterRow : INotifyPropertyChanged
+{
+    private string display = string.Empty;
+    private string iterator = string.Empty;
+    private string hitbox = string.Empty;
+    private string counter = string.Empty;
+    private string backup = string.Empty;
+    private string mass = string.Empty;
+    private string stages = string.Empty;
+    private bool increase;
+    private bool reverse;
+
+    public string Display { get => display; set => SetField(ref display, value ?? string.Empty); }
+    public string Iterator { get => iterator; set => SetField(ref iterator, value ?? string.Empty); }
+    public string Hitbox { get => hitbox; set => SetField(ref hitbox, value ?? string.Empty); }
+    public string Counter { get => counter; set => SetField(ref counter, value ?? string.Empty); }
+    public string Backup { get => backup; set => SetField(ref backup, value ?? string.Empty); }
+    public string Mass { get => mass; set => SetField(ref mass, value ?? string.Empty); }
+    public string Stages { get => stages; set => SetField(ref stages, value ?? string.Empty); }
+    public bool Increase { get => increase; set => SetField(ref increase, value); }
+    public bool Reverse { get => reverse; set => SetField(ref reverse, value); }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void SetField<T>(ref T field, T val, [CallerMemberName] string? prop = null)
+    {
+        if (!EqualityComparer<T>.Default.Equals(field, val))
+        {
+            field = val;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(prop));
+        }
+    }
+}
+
+internal sealed class BossBreakableRow : INotifyPropertyChanged
+{
+    private string display = string.Empty;
+    private string target = string.Empty;
+    private string hitbox = string.Empty;
+    private string count = string.Empty;
+    private string stages = string.Empty;
+
+    public string Display { get => display; set => SetField(ref display, value ?? string.Empty); }
+    public string Target { get => target; set => SetField(ref target, value ?? string.Empty); }
+    public string Hitbox { get => hitbox; set => SetField(ref hitbox, value ?? string.Empty); }
+    public string Count { get => count; set => SetField(ref count, value ?? string.Empty); }
+    public string Stages { get => stages; set => SetField(ref stages, value ?? string.Empty); }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void SetField<T>(ref T field, T val, [CallerMemberName] string? prop = null)
+    {
+        if (!EqualityComparer<T>.Default.Equals(field, val))
+        {
+            field = val;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(prop));
+        }
+    }
+}
+
+internal sealed class BossMonsterRow : INotifyPropertyChanged
+{
+    private string display = string.Empty;
+    private string identity = string.Empty;
+
+    public string Display { get => display; set => SetField(ref display, value ?? string.Empty); }
+    public string Identity { get => identity; set => SetField(ref identity, value ?? string.Empty); }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void SetField<T>(ref T field, T val, [CallerMemberName] string? prop = null)
+    {
+        if (!EqualityComparer<T>.Default.Equals(field, val))
+        {
+            field = val;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(prop));
+        }
+    }
+}
+
+internal sealed class BossConfigData
+{
+    public bool Proxy { get; set; }
+    public List<BossCounterRow> Counters { get; init; } = [];
+    public List<BossBreakableRow> Breakables { get; init; } = [];
+    public List<BossMonsterRow> Monsters { get; init; } = [];
+
+    public bool HasAnyContent => Proxy || Counters.Count > 0 || Breakables.Count > 0 || Monsters.Count > 0;
+}
+
+internal sealed class MapCfgItem : INotifyPropertyChanged
+{
+    private string value;
+
+    public required string Category { get; init; }
+    public required string Name { get; init; }
+    public required string Description { get; init; }
+    public required string Min { get; init; }
+    public required string Max { get; init; }
+    public required string ValueType { get; init; }
+    public required string DefaultValue { get; init; }
+
+    public string RangeText => $"{Min} ~ {Max}";
+
+    public bool IsModified => !string.Equals(value, DefaultValue, StringComparison.Ordinal);
+
+    public string StatusText => IsModified ? "已修改" : "默认";
+
+    public string Value
+    {
+        get => value;
+        set
+        {
+            var cleaned = (value ?? string.Empty).Trim();
+            if (string.Equals(this.value, cleaned, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            this.value = cleaned;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsModified));
+            OnPropertyChanged(nameof(StatusText));
+        }
+    }
+
+    public MapCfgItem(string initialValue)
+    {
+        value = initialValue;
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+        => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+}
+
+internal sealed class WriteSelection
+{
+    public bool WriteCfg { get; set; } = true;
+    public bool WriteRewards { get; set; } = true;
+    public bool WriteTranslations { get; set; } = true;
+    public bool WriteBosses { get; set; } = true;
+    public bool WriteMapsJson { get; set; } = true;
+    public bool WriteMappersJson { get; set; } = true;
+}
+
+internal sealed class ThemeSettings
+{
+    /// <summary>"Dark", "Light", or "Custom"</summary>
+    public string Mode { get; set; } = "Dark";
+    public string CustomWindowBg { get; set; } = "#0F172A";
+    public string CustomCardBg { get; set; } = "#1E293B";
+    public string CustomInputBg { get; set; } = "#0B1220";
+    public string CustomAccent { get; set; } = "#3B82F6";
+    public string CustomText { get; set; } = "#F8FAFC";
+
+    public ThemeSettings Clone() => new()
+    {
+        Mode = Mode,
+        CustomWindowBg = CustomWindowBg,
+        CustomCardBg = CustomCardBg,
+        CustomInputBg = CustomInputBg,
+        CustomAccent = CustomAccent,
+        CustomText = CustomText,
+    };
+}
+
+internal sealed class ProxySettings
+{
+    /// <summary>"System", "None", or "Custom"</summary>
+    public string Mode { get; set; } = "System";
+    /// <summary>"http", "https", or "socks5"</summary>
+    public string Protocol { get; set; } = "http";
+    public string Host { get; set; } = "127.0.0.1";
+    public int Port { get; set; } = 7890;
+
+    public string BuildUrl()
+    {
+        var proto = string.IsNullOrWhiteSpace(Protocol) ? "http" : Protocol.Trim().TrimEnd(':', '/').ToLowerInvariant();
+        var host = string.IsNullOrWhiteSpace(Host) ? "127.0.0.1" : Host.Trim();
+        var port = Math.Clamp(Port, 1, 65535);
+        return $"{proto}://{host}:{port}";
+    }
+
+    public ProxySettings Clone() => new()
+    {
+        Mode = Mode,
+        Protocol = Protocol,
+        Host = Host,
+        Port = Port,
+    };
+}
+
+internal sealed class GitHubSettings
+{
+    public string? TokenEncrypted { get; set; }
+    public string? Username { get; set; }
+    public string? DisplayName { get; set; }
+    public string? Email { get; set; }
+    public string? BaseOwner { get; set; }
+    public string? BaseRepo { get; set; }
+    public string BaseBranch { get; set; } = "master";
+    public string? HeadOwner { get; set; }
+    public string? HeadRepo { get; set; }
+    public bool AutoCreateBranch { get; set; } = true;
+    public bool SwitchBackAfterPush { get; set; } = true;
+}
+
+internal sealed class GitChangedFile : INotifyPropertyChanged
+{
+    private bool isSelected = true;
+
+    public required string RelativePath { get; init; }
+    public required string StatusCode { get; init; }
+    public required string StatusLabel { get; init; }
+
+    public bool IsSelected
+    {
+        get => isSelected;
+        set
+        {
+            if (isSelected != value)
+            {
+                isSelected = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+        => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+}
+
+internal sealed class AppSettings
+{
+    // Keep exact property name "Repo" for backward compatibility with existing config.json
+    public string? Repo { get; set; }
+    public string? LastWorkshopFolder { get; set; }
+    public double? WindowWidth { get; set; }
+    public double? WindowHeight { get; set; }
+    public bool WindowMaximized { get; set; }
+    public string Provider { get; set; } = "auto";
+    public string TargetLanguage { get; set; } = "zh-CN";
+    public int DelayMs { get; set; } = 250;
+    public string? BaiduAppId { get; set; }
+    public string? BaiduSecret { get; set; }
+    public string? TencentSecretId { get; set; }
+    public string? TencentSecretKey { get; set; }
+    public string TencentRegion { get; set; } = "ap-guangzhou";
+    public string OpenAiEndpoint { get; set; } = "https://api.deepseek.com/v1";
+    public string OpenAiModel { get; set; } = "deepseek-chat";
+    public string? OpenAiKey { get; set; }
+    public string? MyMemoryEmail { get; set; }
+    public bool CreateBackup { get; set; }
+    public bool AutoNormalizePunctuation { get; set; } = true;
+    public ThemeSettings Theme { get; set; } = new();
+    public MapsEntryDefaults MapsDefaults { get; set; } = new();
+    public RewardDefaults RewardsDefaults { get; set; } = new();
+    public Dictionary<string, string> MapCfgDefaults { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public GitHubSettings GitHub { get; set; } = new();
+    public ProxySettings Proxy { get; set; } = new();
+
+    public static string DataDir
+        => Path.GetDirectoryName(Environment.ProcessPath)
+           ?? AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+    public static string FilePath => Path.Combine(DataDir, "config.json");
+
+    public static void MigrateLegacyAppData()
+    {
+        // 首次切换到便携目录时，若 exe 同目录尚无 config.json / cache.json，则从旧 LocalAppData 自动迁移一次
+        try
+        {
+            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var legacyDirs = new[]
+            {
+                Path.Combine(local, "VpkToConfigs"),
+                Path.Combine(local, "VpkTransTranslate"),
+            };
+
+            foreach (var fileName in new[] { "config.json", "cache.json" })
+            {
+                var target = Path.Combine(DataDir, fileName);
+                if (File.Exists(target))
+                {
+                    continue;
+                }
+
+                foreach (var oldDir in legacyDirs)
+                {
+                    var src = Path.Combine(oldDir, fileName);
+                    if (File.Exists(src))
+                    {
+                        File.Copy(src, target, overwrite: false);
+                        break;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // migration is best effort
+        }
+    }
+
+    public static AppSettings Load()
+    {
+        AppSettings settings;
+
+        try
+        {
+            if (File.Exists(FilePath))
+            {
+                settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath)) ?? new AppSettings();
+            }
+            else
+            {
+                settings = new AppSettings();
+            }
+        }
+        catch
+        {
+            settings = new AppSettings();
+        }
+
+        // Fill empty credentials from environment variables if available
+        settings.Repo ??= Environment.GetEnvironmentVariable("VPKTRANSLATE_REPO");
+        settings.BaiduAppId ??= Environment.GetEnvironmentVariable("BAIDU_APPID");
+        settings.BaiduSecret ??= Environment.GetEnvironmentVariable("BAIDU_SECRET");
+        settings.TencentSecretId ??= Environment.GetEnvironmentVariable("TENCENT_SECRET_ID");
+        settings.TencentSecretKey ??= Environment.GetEnvironmentVariable("TENCENT_SECRET_KEY");
+        settings.OpenAiKey ??= Environment.GetEnvironmentVariable("VPKTRANSLATE_KEY");
+        settings.MapsDefaults ??= new MapsEntryDefaults();
+        settings.RewardsDefaults ??= new RewardDefaults();
+        settings.MapCfgDefaults ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        settings.Theme ??= new ThemeSettings();
+        settings.GitHub ??= new GitHubSettings();
+        settings.Proxy ??= new ProxySettings();
+
+        if (string.IsNullOrWhiteSpace(settings.Theme.Mode))
+        {
+            settings.Theme.Mode = "Dark";
+        }
+
+        if (string.IsNullOrWhiteSpace(settings.Provider))
+        {
+            settings.Provider = "auto";
+        }
+
+        if (string.IsNullOrWhiteSpace(settings.TargetLanguage))
+        {
+            settings.TargetLanguage = "zh-CN";
+        }
+
+        if (string.IsNullOrWhiteSpace(settings.TencentRegion))
+        {
+            settings.TencentRegion = "ap-guangzhou";
+        }
+
+        if (string.IsNullOrWhiteSpace(settings.OpenAiEndpoint))
+        {
+            settings.OpenAiEndpoint = "https://api.deepseek.com/v1";
+        }
+
+        if (string.IsNullOrWhiteSpace(settings.OpenAiModel))
+        {
+            settings.OpenAiModel = "deepseek-chat";
+        }
+
+        return settings;
+    }
+
+    public void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(DataDir);
+            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch
+        {
+            // best effort
+        }
+    }
+
+    public Options ToOptions(string input, string? output = null, string? mapName = null, string? author = null, bool writeToRepo = true)
+        => new()
+        {
+            Input = input,
+            Output = output,
+            Provider = Provider,
+            Key = OpenAiKey,
+            Endpoint = OpenAiEndpoint,
+            Model = OpenAiModel,
+            TargetLanguage = TargetLanguage,
+            Email = MyMemoryEmail,
+            AppId = BaiduAppId,
+            Secret = BaiduSecret,
+            SecretId = TencentSecretId,
+            SecretKey = TencentSecretKey,
+            Region = TencentRegion,
+            Repo = writeToRepo ? Repo : null,
+            MapName = mapName,
+            Author = author,
+            DelayMs = Math.Max(0, DelayMs),
+            NoBackup = !CreateBackup,
+        };
+}
+
+internal sealed class Options
+{
+    public required string Input { get; init; }
+    public string? Output { get; init; }
+    public string Provider { get; init; } = "auto";
+    public string? Key { get; init; }
+    public string Endpoint { get; init; } = "https://api.deepseek.com/v1";
+    public string Model { get; init; } = "deepseek-chat";
+    public string TargetLanguage { get; init; } = "zh-CN";
+    public string? Email { get; init; }
+    public string? AppId { get; init; }
+    public string? Secret { get; init; }
+    public string? SecretId { get; init; }
+    public string? SecretKey { get; init; }
+    public string Region { get; init; } = "ap-guangzhou";
+    public string? Repo { get; init; }
+    public string? MapName { get; init; }
+    public string? Author { get; init; }
+    public bool Force { get; init; }
+    public int DelayMs { get; init; } = 250;
+    public bool DryRun { get; init; }
+    public bool NoBackup { get; init; }
+    public bool Quiet { get; init; }
+
+    public static Options? Parse(string[] args)
+    {
+        var positional = new List<string>();
+        var provider = "auto";
+        var key = Environment.GetEnvironmentVariable("VPKTRANSLATE_KEY");
+        var endpoint = "https://api.deepseek.com/v1";
+        var model = "deepseek-chat";
+        var lang = "zh-CN";
+        string? email = null;
+        var appId = Environment.GetEnvironmentVariable("BAIDU_APPID");
+        var secret = Environment.GetEnvironmentVariable("BAIDU_SECRET");
+        var secretId = Environment.GetEnvironmentVariable("TENCENT_SECRET_ID");
+        var secretKey = Environment.GetEnvironmentVariable("TENCENT_SECRET_KEY");
+        var region = "ap-guangzhou";
+        string? repo = Environment.GetEnvironmentVariable("VPKTRANSLATE_REPO");
+        string? mapName = null;
+        string? author = Environment.GetEnvironmentVariable("VPKTRANSLATE_AUTHOR");
+        var force = false;
+        var delay = 250;
+        var dry = false;
+        var noBackup = false;
+        var quiet = false;
+
+        for (var i = 0; i < args.Length; i++)
+        {
+            switch (args[i].ToLowerInvariant())
+            {
+                case "--cli":
+                    break;
+                case "--provider":
+                    provider = args[++i].ToLowerInvariant();
+                    break;
+                case "--key":
+                    key = args[++i];
+                    break;
+                case "--endpoint":
+                    endpoint = args[++i];
+                    break;
+                case "--model":
+                    model = args[++i];
+                    break;
+                case "--lang":
+                    lang = args[++i];
+                    break;
+                case "--email":
+                    email = args[++i];
+                    break;
+                case "--appid":
+                    appId = args[++i];
+                    break;
+                case "--secret":
+                    secret = args[++i];
+                    break;
+                case "--secret-id":
+                    secretId = args[++i];
+                    break;
+                case "--secret-key":
+                    secretKey = args[++i];
+                    break;
+                case "--region":
+                    region = args[++i];
+                    break;
+                case "--map":
+                    mapName = args[++i];
+                    break;
+                case "--repo":
+                    repo = args[++i];
+                    break;
+                case "--author":
+                    author = args[++i];
+                    break;
+                case "--force":
+                    force = true;
+                    break;
+                case "--delay":
+                    delay = int.Parse(args[++i], CultureInfo.InvariantCulture);
+                    break;
+                case "--dry":
+                    dry = true;
+                    break;
+                case "--no-backup":
+                    noBackup = true;
+                    break;
+                case "--quiet":
+                    quiet = true;
+                    break;
+                default:
+                    positional.Add(args[i]);
+                    break;
+            }
+        }
+
+        if (positional.Count == 0)
+        {
+            return null;
+        }
+
+        return new Options
+        {
+            Input = Path.GetFullPath(positional[0]),
+            Output = positional.Count > 1 ? Path.GetFullPath(positional[1]) : null,
+            Provider = provider,
+            Key = key,
+            Endpoint = endpoint,
+            Model = model,
+            TargetLanguage = lang,
+            Email = email,
+            AppId = appId,
+            Secret = secret,
+            SecretId = secretId,
+            SecretKey = secretKey,
+            Region = region,
+            Repo = repo,
+            MapName = mapName,
+            Author = author,
+            Force = force,
+            DelayMs = delay,
+            DryRun = dry,
+            NoBackup = noBackup,
+            Quiet = quiet,
+        };
+    }
+}
+
+internal enum TranslationRowStatus
+{
+    Pending,
+    Skipped,
+    Cached,
+    Translated,
+    Failed,
+    Edited,
+}
+
+internal sealed class TranslationRow : INotifyPropertyChanged
+{
+    private string translation;
+    private TranslationRowStatus status;
+    private string provider = string.Empty;
+    private bool isUserEditing = true;
+
+    public int Index { get; init; }
+    public required string Key { get; init; }
+    public required string SourceValue { get; init; }
+    public JsonObject? BackingNode { get; init; }
+
+    public string Translation
+    {
+        get => translation;
+        set
+        {
+            if (string.Equals(translation, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            translation = value;
+            OnPropertyChanged();
+
+            if (isUserEditing)
+            {
+                Status = TranslationRowStatus.Edited;
+                Provider = "手动";
+            }
+        }
+    }
+
+    public TranslationRowStatus Status
+    {
+        get => status;
+        set
+        {
+            if (status == value)
+            {
+                return;
+            }
+
+            status = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(StatusText));
+        }
+    }
+
+    public string Provider
+    {
+        get => provider;
+        set
+        {
+            if (string.Equals(provider, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            provider = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public string StatusText => status switch
+    {
+        TranslationRowStatus.Pending => "待翻译",
+        TranslationRowStatus.Skipped => "已跳过",
+        TranslationRowStatus.Cached => "缓存复用",
+        TranslationRowStatus.Translated => "已翻译",
+        TranslationRowStatus.Failed => "失败",
+        TranslationRowStatus.Edited => "已手动修改",
+        _ => string.Empty,
+    };
+
+    public TranslationRow(string initialTranslation, TranslationRowStatus initialStatus)
+    {
+        translation = initialTranslation;
+        status = initialStatus;
+    }
+
+    public void SetTranslatedProgrammatically(string value, TranslationRowStatus newStatus, string usedProvider)
+    {
+        isUserEditing = false;
+        try
+        {
+            Translation = value;
+            Status = newStatus;
+            Provider = usedProvider;
+        }
+        finally
+        {
+            isUserEditing = true;
+        }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+        => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+}
+
+internal sealed class TargetFilePreview
+{
+    public required string Label { get; init; }
+    public required string RelativePath { get; init; }
+    public required string ActionText { get; init; }
+    public required bool WillBackup { get; init; }
+    public required bool WillSkip { get; init; }
+}
