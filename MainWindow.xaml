@@ -880,7 +880,7 @@
                                 <TextBox Grid.Row="3" Grid.Column="1" x:Name="MapsCertainTimesBox" Margin="0,0,0,8" TextChanged="MapsFieldChanged"
                                          ToolTip="逗号分隔，例如 -1 或 9,10,11"/>
 
-                                <TextBlock Grid.Row="4" Grid.Column="0" Text="在线人数 requiredOnline" Style="{DynamicResource FieldLabel}"/>
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="在线时长 requiredOnline" Style="{DynamicResource FieldLabel}"/>
                                 <TextBox Grid.Row="4" Grid.Column="1" x:Name="MapsReqOnlineBox" Margin="0,0,0,8" TextChanged="MapsFieldChanged"/>
 
                                 <TextBlock Grid.Row="5" Grid.Column="0" Text="玩家数 requiredPlayers" Style="{DynamicResource FieldLabel}"/>
