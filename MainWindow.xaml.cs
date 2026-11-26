@@ -278,7 +278,7 @@ public partial class MainWindow : Window
     {
         ThemeManager.Apply(settings.Theme, this);
         UpdateRepoIndicator();
-        AuthorBox_TextChanged(AuthorBox, null!);
+        UpdateAuthorIndicator();
 
         if (persist)
         {
@@ -940,7 +940,7 @@ public partial class MainWindow : Window
             suppressSync = false;
         }
 
-        AuthorBox_TextChanged(AuthorBox, null);
+        UpdateAuthorIndicator();
 
         // 5. translations/<map>.jsonc when browsing existing map without VPK
         if (syncStandaloneTranslations && existing.TranslationsRoot is not null)
@@ -3320,11 +3320,11 @@ public partial class MainWindow : Window
         UpdatePreviewList();
     }
 
-    private void AuthorBox_TextChanged(object sender, TextChangedEventArgs? e)
+    private bool UpdateAuthorIndicator()
     {
         if (AuthorValidText is null)
         {
-            return;
+            return false;
         }
 
         var text = AuthorBox.Text.Trim();
@@ -3332,23 +3332,31 @@ public partial class MainWindow : Window
         {
             AuthorValidText.Text = "可选";
             AuthorValidText.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+            UpdatePreviewList();
+            return false;
         }
-        else if (TextHelper.ParseAuthors(text) is { Length: > 0 } ids)
+
+        if (TextHelper.ParseAuthors(text) is { Length: > 0 } ids)
         {
             AuthorValidText.Text = $"✓ {ids.Length} 位作者";
             AuthorValidText.SetResourceReference(TextBlock.ForegroundProperty, "AccentSuccess");
-            if (!suppressSync && IsLoaded)
-            {
-                ScheduleAutoSave(AutoSaveKind.MappersJson);
-            }
-        }
-        else
-        {
-            AuthorValidText.Text = "× 需17位7656开头";
-            AuthorValidText.SetResourceReference(TextBlock.ForegroundProperty, "AccentDanger");
+            UpdatePreviewList();
+            return true;
         }
 
+        AuthorValidText.Text = "× 需17位7656开头";
+        AuthorValidText.SetResourceReference(TextBlock.ForegroundProperty, "AccentDanger");
         UpdatePreviewList();
+        return false;
+    }
+
+    private void AuthorBox_TextChanged(object sender, TextChangedEventArgs? e)
+    {
+        var validAuthors = UpdateAuthorIndicator();
+        if (validAuthors && e is not null && !suppressSync && IsLoaded)
+        {
+            ScheduleAutoSave(AutoSaveKind.MappersJson);
+        }
     }
 
     private void TargetSettingChanged(object sender, RoutedEventArgs e)

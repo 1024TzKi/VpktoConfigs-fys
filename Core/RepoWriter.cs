@@ -274,7 +274,12 @@ internal static class RepoWriter
                 throw new InvalidDataException("maps.json 不是 JSON 对象");
             }
 
-            exists = doc.RootElement.TryGetProperty(map, out _);
+            exists = doc.RootElement.TryGetProperty(map, out var existingEl);
+            if (exists && MapsEntryEquals(existingEl, defaults))
+            {
+                log?.Invoke($"  - maps.json 中 {map} 参数未变化，跳过");
+                return;
+            }
         }
 
         var lines = text.Replace("\r\n", "\n").Split('\n').ToList();
@@ -385,7 +390,12 @@ internal static class RepoWriter
                 throw new InvalidDataException("mappers.json 不是 JSON 对象");
             }
 
-            exists = doc.RootElement.TryGetProperty(map, out _);
+            exists = doc.RootElement.TryGetProperty(map, out var existingEl);
+            if (exists && MapperAuthorsEquals(existingEl, authors))
+            {
+                log?.Invoke($"  - mappers.json 中 {map} 作者列表未变化，跳过");
+                return;
+            }
         }
 
         var lines = text.Replace("\r\n", "\n").Split('\n').ToList();
@@ -748,6 +758,84 @@ internal static class RepoWriter
             $"    \"requiredPlayers\": {defaults.RequiredPlayers.ToString(CultureInfo.InvariantCulture)}",
             "  }",
         });
+    }
+
+    private static bool MapperAuthorsEquals(JsonElement existingEl, long[] authors)
+    {
+        if (existingEl.ValueKind != JsonValueKind.Array || existingEl.GetArrayLength() != authors.Length)
+        {
+            return false;
+        }
+
+        var idx = 0;
+        foreach (var item in existingEl.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Number || !item.TryGetInt64(out var val) || val != authors[idx])
+            {
+                return false;
+            }
+
+            idx++;
+        }
+
+        return true;
+    }
+
+    private static bool MapsEntryEquals(JsonElement existingEl, MapsEntryDefaults defaults)
+    {
+        if (existingEl.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        if (!existingEl.TryGetProperty("admin", out var adminEl) || adminEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False) || adminEl.GetBoolean() != defaults.Admin)
+        {
+            return false;
+        }
+
+        if (!existingEl.TryGetProperty("nomination", out var nomEl) || nomEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False) || nomEl.GetBoolean() != defaults.Nomination)
+        {
+            return false;
+        }
+
+        if (!existingEl.TryGetProperty("cooldown", out var cdEl) || !cdEl.TryGetInt32(out var cd) || cd != defaults.Cooldown)
+        {
+            return false;
+        }
+
+        if (!existingEl.TryGetProperty("price", out var priceEl) || !priceEl.TryGetInt32(out var price) || price != defaults.Price)
+        {
+            return false;
+        }
+
+        if (!existingEl.TryGetProperty("requiredOnline", out var onlineEl) || !onlineEl.TryGetInt32(out var online) || online != defaults.RequiredOnline)
+        {
+            return false;
+        }
+
+        if (!existingEl.TryGetProperty("requiredPlayers", out var playersEl) || !playersEl.TryGetInt32(out var players) || players != defaults.RequiredPlayers)
+        {
+            return false;
+        }
+
+        var targetTimes = defaults.ParseCertainTimes();
+        if (!existingEl.TryGetProperty("certainTimes", out var timesEl) || timesEl.ValueKind != JsonValueKind.Array || timesEl.GetArrayLength() != targetTimes.Length)
+        {
+            return false;
+        }
+
+        var idx = 0;
+        foreach (var item in timesEl.EnumerateArray())
+        {
+            if (!item.TryGetInt32(out var t) || t != targetTimes[idx])
+            {
+                return false;
+            }
+
+            idx++;
+        }
+
+        return true;
     }
 
     private static string Normalize(string content) => content.Replace("\r\n", "\n");
