@@ -886,7 +886,7 @@
                                 <TextBlock Grid.Row="5" Grid.Column="0" Text="玩家数 requiredPlayers" Style="{DynamicResource FieldLabel}"/>
                                 <TextBox Grid.Row="5" Grid.Column="1" x:Name="MapsReqPlayersBox" Margin="0,0,0,8" TextChanged="MapsFieldChanged"/>
 
-                                <CheckBox Grid.Row="6" Grid.Column="1" x:Name="MapsNominationCheck" Content="允许提名 (nomination = true)"
+                                <CheckBox Grid.Row="6" Grid.Column="1" x:Name="MapsNominationCheck" Content="需要提名 (nomination = true)"
                                           Margin="0,4,0,6" Checked="MapsFieldChanged" Unchecked="MapsFieldChanged"/>
                                 <CheckBox Grid.Row="7" Grid.Column="1" x:Name="MapsAdminCheck" Content="仅管理员可预定 (admin = true)"
                                           Checked="MapsFieldChanged" Unchecked="MapsFieldChanged"/>
