@@ -146,3 +146,11 @@ dotnet publish VpkToConfigs.csproj -c Release -r win-x64 `
 ```
 
 发布产物为 `publish/VpkToConfigs.exe`（除使用内置 Git/PR 功能需安装 Git for Windows 外，无其他外部运行时依赖）。
+
+---
+
+## 致谢与开发说明
+
+- 本项目由 [@1024TzKi](https://github.com/1024TzKi) 与 **Google Gemini**（Antigravity）协作设计、开发与迭代完善。
+- VPK 解析基于 [ValveResourceFormat](https://github.com/ValveResourceFormat/ValveResourceFormat)。
+
