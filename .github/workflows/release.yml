@@ -1,0 +1,115 @@
+name: Build & Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v2.0.3)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Resolve release tag & version
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            "${{ inputs.tag }}".Trim()
+          } else {
+            "${{ github.ref_name }}".Trim()
+          }
+          $ver = $tag -replace '^v', ''
+          if ($ver -notmatch '^\d+\.\d+\.\d+') {
+            $ver = '2.0.0'
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          Write-Host "Tag: $tag | Assembly Version: $ver"
+
+      - name: Publish single-file Windows x64 executable
+        shell: pwsh
+        run: |
+          dotnet publish VpkToConfigs.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:Version=${{ steps.meta.outputs.version }} `
+            -p:PublishSingleFile=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:DebugType=none `
+            -o publish
+
+      - name: Generate release notes with SHA256
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $exe = Get-Item "publish/VpkToConfigs.exe"
+          $sizeMb = "{0:N2}" -f ($exe.Length / 1MB)
+          $sha256 = (Get-FileHash -Path $exe.FullName -Algorithm SHA256).Hash
+
+          $prevTag = git describe --tags --abbrev=0 "$tag^" 2>$null
+          if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($prevTag)) {
+            $changes = (git log "$prevTag..HEAD" --pretty=format:"- %s (%h)") -join "`n"
+          } else {
+            $changes = (git log -n 10 --pretty=format:"- %s (%h)") -join "`n"
+          }
+
+          if ([string]::IsNullOrWhiteSpace($changes)) {
+            $changes = "- 发布版本 $tag"
+          }
+
+          @"
+          ## VpkToConfigs $tag（WPF GUI + CLI 双模式单文件版）
+
+          CS2 ZE（FYS 格式）地图文本提取、多引擎翻译、配置可视化编辑与 GitHub PR 一键提交工具。
+
+          ### 更新内容
+          $changes
+
+          ### 附件说明
+          - ``VpkToConfigs.exe``：Windows x64 自包含单文件成品（无需安装 .NET 运行时，约 ``$sizeMb MB``）
+            - SHA256：``$sha256``
+          - ``README.md``：完整中文使用说明文档
+          "@ | Set-Content -Path "release-notes.md" -Encoding UTF8
+
+          Get-Content "release-notes.md"
+
+      - name: Create or update GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $title = "VpkToConfigs $tag"
+
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release edit $tag --title $title --notes-file release-notes.md --latest
+            gh release upload $tag publish/VpkToConfigs.exe README.md --clobber
+          } else {
+            gh release create $tag publish/VpkToConfigs.exe README.md `
+              --target "${{ github.sha }}" `
+              --title $title `
+              --notes-file release-notes.md `
+              --latest
+          }
