@@ -998,7 +998,7 @@
                                     <TextBlock x:Name="GitRepoHeaderText" Text="本地 Git 与 PR 目标仓库" Style="{DynamicResource SectionTitle}" Margin="0" TextTrimming="CharacterEllipsis"/>
                                     <StackPanel Grid.Column="1" Orientation="Horizontal">
                                         <Button x:Name="BtnSwitchToBaseBranch" Content="切回主分支" Padding="8,3" FontSize="11.5" Margin="0,0,6,0" Visibility="Collapsed" Click="GhSwitchToBaseBranch_Click" ToolTip="将本地仓库切换回目标主分支（如 master），避免在旧 PR 分支上继续修改"/>
-                                        <Button Content="Fetch 上游" Padding="8,3" FontSize="11.5" Margin="0,0,6,0" Click="GhFetchUpstream_Click" ToolTip="从 upstream 拉取最新引用"/>
+                                        <Button x:Name="BtnSyncUpstream" Content="同步上游" Padding="8,3" FontSize="11.5" Margin="0,0,6,0" Click="GhFetchUpstream_Click" ToolTip="拉取 upstream/origin 最新提交并安全快进更新本地主分支"/>
                                         <Button Content="刷新状态" Padding="8,3" FontSize="11.5" Click="GhRefreshStatus_Click"/>
                                     </StackPanel>
                                 </Grid>
@@ -1306,6 +1306,7 @@
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="90"/>
@@ -1331,7 +1332,12 @@
                                             Padding="14,5" Click="ForkAndClone_Click"/>
                                 </StackPanel>
 
-                                <TextBlock Grid.Row="3" Grid.ColumnSpan="3" x:Name="ForkCloneStatusText"
+                                <CheckBox Grid.Row="3" Grid.ColumnSpan="3" x:Name="ChkAutoSyncOnStartup"
+                                          Content="启动软件时自动拉取上游并更新本地仓库到最新（安全快进，不覆盖未提交修改）"
+                                          IsChecked="True" Margin="0,2,0,8"
+                                          Checked="ChkAutoSyncOnStartup_Changed" Unchecked="ChkAutoSyncOnStartup_Changed"/>
+
+                                <TextBlock Grid.Row="4" Grid.ColumnSpan="3" x:Name="ForkCloneStatusText"
                                            Text="提示：需先在「GitHub / PR」页登录 GitHub 并确保已安装 Git；Fork 与克隆均自动走当前设置的网络代理。"
                                            Foreground="{DynamicResource TextSecondary}" FontSize="12" TextWrapping="Wrap"/>
                             </Grid>

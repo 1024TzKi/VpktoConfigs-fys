@@ -30,6 +30,14 @@ internal sealed class GitInstallStatus
     public string? VersionText { get; init; }
 }
 
+internal sealed class GitSyncResult
+{
+    public bool Success { get; init; }
+    public bool Updated { get; init; }
+    public int CommitsPulled { get; init; }
+    public string Message { get; init; } = string.Empty;
+}
+
 internal static class GitService
 {
     private static readonly Regex GitHubUrlRegex = new(
@@ -614,6 +622,175 @@ internal static class GitService
         return string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : stderr.Trim();
     }
 
+    public static async Task<GitSyncResult> SyncLocalRepoToLatestAsync(
+        string gitRoot,
+        string baseBranch,
+        string? token,
+        Action<string>? log = null,
+        CancellationToken ct = default)
+    {
+        var target = string.IsNullOrWhiteSpace(baseBranch) ? "master" : baseBranch.Trim();
+
+        // Pick upstream first (for forked repos), otherwise origin
+        var (hasUp, _, _) = await RunGitAsync(gitRoot, ["remote", "get-url", "upstream"], ct);
+        var (hasOrig, _, _) = await RunGitAsync(gitRoot, ["remote", "get-url", "origin"], ct);
+        var remote = hasUp == 0 ? "upstream" : hasOrig == 0 ? "origin" : null;
+        if (remote is null)
+        {
+            return new GitSyncResult { Success = true, Updated = false, Message = "未配置远端仓库，跳过自动同步。" };
+        }
+
+        var remoteRef = $"{remote}/{target}";
+        var fetchArgs = new List<string>();
+        AppendProxyArgs(fetchArgs);
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            fetchArgs.Add("-c");
+            fetchArgs.Add("credential.helper=");
+            fetchArgs.Add("-c");
+            fetchArgs.Add($"http.extraheader={BuildAuthHeader(token)}");
+        }
+
+        fetchArgs.AddRange(["fetch", remote, target]);
+        var (fetchCode, _, fetchErr) = await RunGitAsync(gitRoot, fetchArgs, ct);
+        if (fetchCode != 0)
+        {
+            var errText = Sanitize(fetchErr, token);
+            return new GitSyncResult
+            {
+                Success = false,
+                Updated = false,
+                Message = $"拉取 {remoteRef} 失败: {errText}",
+            };
+        }
+
+        var (refOk, _, _) = await RunGitAsync(gitRoot, ["rev-parse", "--verify", "--quiet", $"refs/remotes/{remoteRef}"], ct);
+        if (refOk != 0)
+        {
+            return new GitSyncResult
+            {
+                Success = true,
+                Updated = false,
+                Message = $"已拉取 {remote}，但未找到远端分支 {remoteRef}。",
+            };
+        }
+
+        if (!await LocalBranchExistsAsync(gitRoot, target, ct))
+        {
+            return new GitSyncResult
+            {
+                Success = true,
+                Updated = false,
+                Message = $"已拉取最新 {remoteRef}（本地无同名分支 {target}）。",
+            };
+        }
+
+        var (cntCode, cntOut, _) = await RunGitAsync(gitRoot, ["rev-list", "--left-right", "--count", $"{target}...{remoteRef}"], ct);
+        var ahead = 0;
+        var behind = 0;
+        if (cntCode == 0)
+        {
+            var parts = cntOut.Trim().Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2)
+            {
+                int.TryParse(parts[0], out ahead);
+                int.TryParse(parts[1], out behind);
+            }
+        }
+
+        if (behind == 0)
+        {
+            return new GitSyncResult
+            {
+                Success = true,
+                Updated = false,
+                Message = $"本地仓库已是最新（{target} 与 {remoteRef} 同步）。",
+            };
+        }
+
+        if (ahead > 0)
+        {
+            return new GitSyncResult
+            {
+                Success = true,
+                Updated = false,
+                Message = $"已拉取 {remoteRef}（新增 {behind} 个提交），但本地 {target} 有 {ahead} 个未合并提交，已跳过自动快进。",
+            };
+        }
+
+        var (_, curBranchOut, _) = await RunGitAsync(gitRoot, ["branch", "--show-current"], ct);
+        var currentBranch = curBranchOut.Trim();
+
+        if (string.Equals(currentBranch, target, StringComparison.OrdinalIgnoreCase))
+        {
+            // Fast-forward current checked-out base branch safely (never overwrites conflicting dirty files)
+            var (ffCode, _, ffErr) = await RunGitAsync(gitRoot, ["merge", "--ff-only", remoteRef], ct);
+            if (ffCode == 0)
+            {
+                log?.Invoke($"√ 已自动更新本地 {target} 分支（快进 +{behind} 个来自 {remoteRef} 的提交）");
+                return new GitSyncResult
+                {
+                    Success = true,
+                    Updated = true,
+                    CommitsPulled = behind,
+                    Message = $"已更新本地 {target} 分支（+{behind} 个新提交，来源 {remoteRef}）",
+                };
+            }
+
+            return new GitSyncResult
+            {
+                Success = true,
+                Updated = false,
+                Message = $"已拉取 {remoteRef}（+{behind} 个提交），但工作区存在冲突的未提交修改，已跳过自动合并: {ffErr.Trim()}",
+            };
+        }
+
+        // Current branch is NOT baseBranch (e.g., an old PR branch); safely fast-forward the non-checked-out baseBranch ref
+        var (bfCode, _, bfErr) = await RunGitAsync(gitRoot, ["branch", "-f", target, remoteRef], ct);
+        if (bfCode == 0)
+        {
+            log?.Invoke($"√ 已后台更新本地 {target} 分支（+{behind} 个提交，当前仍在 {currentBranch}）");
+            return new GitSyncResult
+            {
+                Success = true,
+                Updated = true,
+                CommitsPulled = behind,
+                Message = $"已更新本地 {target}（+{behind} 个提交）；当前位于 {currentBranch}，可点击「切回 {target}」。",
+            };
+        }
+
+        return new GitSyncResult
+        {
+            Success = true,
+            Updated = false,
+            Message = $"已拉取 {remoteRef}，但更新本地 {target} 失败: {bfErr.Trim()}",
+        };
+    }
+
+    private static async Task TryFastForwardCurrentBranchAsync(string gitRoot, string targetRef, Action<string>? log, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(targetRef) || targetRef == "HEAD")
+        {
+            return;
+        }
+
+        var (cntCode, cntOut, _) = await RunGitAsync(gitRoot, ["rev-list", "--left-right", "--count", $"HEAD...{targetRef}"], ct);
+        if (cntCode != 0)
+        {
+            return;
+        }
+
+        var parts = cntOut.Trim().Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length >= 2 && int.TryParse(parts[0], out var ahead) && int.TryParse(parts[1], out var behind) && ahead == 0 && behind > 0)
+        {
+            var (ffCode, _, _) = await RunGitAsync(gitRoot, ["merge", "--ff-only", targetRef], ct);
+            if (ffCode == 0)
+            {
+                log?.Invoke($"√ 已顺便将本地主分支快进到最新 {targetRef}（+{behind} 个提交）");
+            }
+        }
+    }
+
     public static async Task SwitchBranchAsync(string gitRoot, string branchName, CancellationToken ct = default)
     {
         var (code, _, stderr) = await RunGitAsync(gitRoot, ["checkout", branchName], ct);
@@ -997,6 +1174,7 @@ internal static class GitService
                             ? $"（已自动离开旧分支 {originalBranch}）"
                             : string.Empty;
                         log?.Invoke($"√ 已自动切回主分支: {cleanBaseBranch}{extra}");
+                        await TryFastForwardCurrentBranchAsync(gitRoot, baseRef, log, ct);
                     }
                     else
                     {

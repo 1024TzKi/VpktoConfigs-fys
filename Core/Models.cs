@@ -369,6 +369,7 @@ internal sealed class GitHubSettings
     public string? HeadRepo { get; set; }
     public bool AutoCreateBranch { get; set; } = true;
     public bool SwitchBackAfterPush { get; set; } = true;
+    public bool AutoSyncOnStartup { get; set; } = true;
 }
 
 internal sealed class GitChangedFile : INotifyPropertyChanged

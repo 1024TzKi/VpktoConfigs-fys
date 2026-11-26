@@ -115,6 +115,10 @@ public partial class MainWindow : Window
 
             await RefreshGitInstallStatusAsync();
             await RefreshGitStatusAsync(silent: true);
+            if (settings.GitHub.AutoSyncOnStartup && currentGitRepo is not null)
+            {
+                await AutoSyncRepoOnStartupAsync();
+            }
         };
         Closing += (_, _) =>
         {
@@ -3946,8 +3950,73 @@ public partial class MainWindow : Window
         GhBaseBranchBox.Text = string.IsNullOrWhiteSpace(gh.BaseBranch) ? "master" : gh.BaseBranch;
         ChkAutoCreateBranch.IsChecked = gh.AutoCreateBranch;
         ChkSwitchBackBranch.IsChecked = gh.SwitchBackAfterPush;
+        suppressSync = true;
+        try
+        {
+            ChkAutoSyncOnStartup.IsChecked = gh.AutoSyncOnStartup;
+        }
+        finally
+        {
+            suppressSync = false;
+        }
 
         UpdateGitHubAuthUi();
+    }
+
+    private void ChkAutoSyncOnStartup_Changed(object sender, RoutedEventArgs e)
+    {
+        if (suppressSync || !IsLoaded)
+        {
+            return;
+        }
+
+        settings.GitHub.AutoSyncOnStartup = ChkAutoSyncOnStartup.IsChecked == true;
+        settings.Save();
+    }
+
+    private async Task AutoSyncRepoOnStartupAsync()
+    {
+        if (currentGitRepo is null || isBusy)
+        {
+            return;
+        }
+
+        var gitRoot = currentGitRepo.GitRoot;
+        var baseBranch = string.IsNullOrWhiteSpace(GhBaseBranchBox.Text) ? "master" : GhBaseBranchBox.Text.Trim();
+        SetStatus("正在同步上游仓库...", StatusKind.Working);
+
+        try
+        {
+            var result = await GitService.SyncLocalRepoToLatestAsync(
+                gitRoot,
+                baseBranch,
+                activeGitHubToken,
+                msg => Dispatcher.InvokeAsync(() => AppendLog(msg)));
+
+            if (!result.Success)
+            {
+                AppendLog($"! 启动自动同步未成功（可稍后点击「同步上游」重试）: {result.Message}");
+                SetStatus("就绪（未同步上游）", StatusKind.Warning);
+                return;
+            }
+
+            if (result.Updated)
+            {
+                SyncExistingRepoConfigsIfNeeded(force: true);
+                await RefreshGitStatusAsync(silent: true);
+                SetStatus($"仓库已同步 (+{result.CommitsPulled})", StatusKind.Success);
+            }
+            else
+            {
+                AppendLog($"√ 启动检查：{result.Message}");
+                SetStatus("仓库已是最新", StatusKind.Success);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"! 启动自动同步异常: {ex.Message}");
+            SetStatus("就绪", StatusKind.Ready);
+        }
     }
 
     private void UpdateGitHubAuthUi()
@@ -4499,6 +4568,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        FlushPendingAutoSavesSync();
         if (currentGitRepo is null)
         {
             await RefreshGitStatusAsync(silent: false);
@@ -4508,20 +4578,35 @@ public partial class MainWindow : Window
             }
         }
 
-        var remote = currentGitRepo.HasUpstream ? "upstream" : "origin";
-        SetBusy(true, $"正在 fetch {remote}...");
+        var baseBranch = string.IsNullOrWhiteSpace(GhBaseBranchBox.Text) ? "master" : GhBaseBranchBox.Text.Trim();
+        SetBusy(true, "正在同步上游仓库...");
         try
         {
-            var output = await GitService.FetchRemoteAsync(currentGitRepo.GitRoot, remote, activeGitHubToken);
-            AppendLog($"√ git fetch {remote} 完成" + (string.IsNullOrWhiteSpace(output) ? string.Empty : $": {output}"));
-            SetStatus($"fetch {remote} 完成", StatusKind.Success);
+            var result = await GitService.SyncLocalRepoToLatestAsync(
+                currentGitRepo.GitRoot,
+                baseBranch,
+                activeGitHubToken,
+                msg => Dispatcher.InvokeAsync(() => AppendLog(msg)));
+
+            if (!result.Success)
+            {
+                throw new InvalidOperationException(result.Message);
+            }
+
+            AppendLog($"√ 同步完成：{result.Message}");
+            SetStatus(result.Updated ? $"已更新 +{result.CommitsPulled} 个提交" : "仓库已是最新", StatusKind.Success);
+            if (result.Updated)
+            {
+                SyncExistingRepoConfigsIfNeeded(force: true);
+            }
+
             await RefreshGitStatusAsync(silent: true);
         }
         catch (Exception ex)
         {
-            AppendLog($"× fetch 失败: {ex.Message}");
-            SetStatus("fetch 失败", StatusKind.Error);
-            MessageBox.Show(this, ex.Message, "Fetch 失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            AppendLog($"× 同步上游失败: {ex.Message}");
+            SetStatus("同步失败", StatusKind.Error);
+            MessageBox.Show(this, ex.Message, "同步上游失败", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
@@ -4734,6 +4819,7 @@ public partial class MainWindow : Window
         BtnTabWrite.IsEnabled = !busy;
         BtnGhLogin.IsEnabled = !busy;
         BtnSwitchToBaseBranch.IsEnabled = !busy;
+        BtnSyncUpstream.IsEnabled = !busy;
         BtnCreatePr.IsEnabled = !busy;
         BtnTestProxy.IsEnabled = !busy;
         BtnInstallGitWinget.IsEnabled = !busy;
