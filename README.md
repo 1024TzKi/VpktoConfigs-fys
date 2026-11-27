@@ -101,6 +101,7 @@ VpkToConfigs/
 ├── Program.cs                   # GUI / CLI 双模式入口与全局异常日志
 ├── App.xaml / App.xaml.cs       # 动态主题样式资源字典
 ├── MainWindow.xaml / .cs        # 主窗口与九大功能标签页交互
+├── ThemedDialog.xaml / .cs      # 跟随当前主题的圆角无边框自定义提示框
 ├── ColorPickerDialog.xaml / .cs # 内置 RGB / HEX 选色对话框
 ├── CliRunner.cs                 # 命令行模式执行器
 ├── map-config.cfg               # 嵌入式 v26 地图参数默认模版

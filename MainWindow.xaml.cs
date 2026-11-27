@@ -1112,7 +1112,7 @@ public partial class MainWindow : Window
 
         if (string.IsNullOrWhiteSpace(map) || !RepoWriter.IsValid(repo))
         {
-            MessageBox.Show(this, "请先填写地图名称并配置有效的仓库根目录。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ThemedDialog.Show(this, "请先填写地图名称并配置有效的仓库根目录。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
@@ -1148,7 +1148,7 @@ public partial class MainWindow : Window
         {
             AppendLog($"× 写入 maps.json 失败: {ex.Message}");
             SetStatus("写入失败", StatusKind.Error);
-            MessageBox.Show(this, $"写入 maps.json 失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            ThemedDialog.Show(this, $"写入 maps.json 失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
@@ -1373,7 +1373,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             AppendLog($"× 导入 cfg 失败: {ex.Message}");
-            MessageBox.Show(this, $"导入 cfg 失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            ThemedDialog.Show(this, $"导入 cfg 失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -1437,7 +1437,7 @@ public partial class MainWindow : Window
             {
                 AppendLog($"× 写入 cfg 失败: {ex.Message}");
                 SetStatus("写入失败", StatusKind.Error);
-                MessageBox.Show(this, $"写入 cfg 失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                ThemedDialog.Show(this, $"写入 cfg 失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
             {
@@ -1713,7 +1713,7 @@ public partial class MainWindow : Window
             {
                 AppendLog($"× 写入 bosses 失败: {ex.Message}");
                 SetStatus("写入失败", StatusKind.Error);
-                MessageBox.Show(this, $"写入 bosses 失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                ThemedDialog.Show(this, $"写入 bosses 失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
             {
@@ -1965,7 +1965,7 @@ public partial class MainWindow : Window
             {
                 AppendLog($"× 写入 rewards 失败: {ex.Message}");
                 SetStatus("写入失败", StatusKind.Error);
-                MessageBox.Show(this, $"写入 rewards 失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                ThemedDialog.Show(this, $"写入 rewards 失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
             {
@@ -2158,7 +2158,7 @@ public partial class MainWindow : Window
         var proxy = ReadProxyFromUi();
         if (proxy.Mode == "Custom" && !int.TryParse(ProxyPortBox.Text.Trim(), out var portVal))
         {
-            MessageBox.Show(this, "端口号必须是 1 ~ 65535 之间的整数。", "端口无效", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ThemedDialog.Show(this, "端口号必须是 1 ~ 65535 之间的整数。", "端口无效", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
@@ -2369,7 +2369,7 @@ public partial class MainWindow : Window
                 AppendLog($"! 目录 {rootFolder} 及其直接子文件夹中未找到包含 VPK 的地图。");
                 ProgressText.Text = "未发现可用地图";
                 SetStatus("未发现地图", StatusKind.Warning);
-                MessageBox.Show(this,
+                ThemedDialog.Show(this,
                     $"在以下目录及其直接子文件夹中未找到包含 VPK 的地图：\n{rootFolder}\n\n请选择单个地图文件夹（内含 *_dir.vpk），或创意工坊总目录（子文件夹内含 *_dir.vpk 与 publish_data.txt）。",
                     "未发现地图", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
@@ -2424,7 +2424,7 @@ public partial class MainWindow : Window
         {
             AppendLog($"× 扫描目录失败: {ex.Message}");
             SetStatus("扫描失败", StatusKind.Error);
-            MessageBox.Show(this, $"扫描目录失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            ThemedDialog.Show(this, $"扫描目录失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
@@ -2573,7 +2573,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            MessageBox.Show(this, "仓库目录不存在，请先选择有效的配置仓库路径。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            ThemedDialog.Show(this, "仓库目录不存在，请先选择有效的配置仓库路径。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
 
@@ -2618,7 +2618,7 @@ public partial class MainWindow : Window
         if (resolved is null)
         {
             SetStatus("输入无效", StatusKind.Error);
-            MessageBox.Show(this, warning ?? $"无法识别的路径: {rawPath}", "输入无效", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ThemedDialog.Show(this, warning ?? $"无法识别的路径: {rawPath}", "输入无效", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
@@ -2877,7 +2877,7 @@ public partial class MainWindow : Window
             AppendLog($"× 加载失败: {ex.Message}");
             ProgressText.Text = "加载失败";
             SetStatus("加载失败", StatusKind.Error);
-            MessageBox.Show(this, $"加载失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            ThemedDialog.Show(this, $"加载失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
@@ -3099,7 +3099,7 @@ public partial class MainWindow : Window
             AppendLog($"× 翻译异常: {ex.Message}");
             ProgressText.Text = "翻译失败";
             SetStatus("翻译失败", StatusKind.Error);
-            MessageBox.Show(this, $"翻译过程中出错:\n{ex.Message}", "翻译失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            ThemedDialog.Show(this, $"翻译过程中出错:\n{ex.Message}", "翻译失败", MessageBoxButton.OK, MessageBoxImage.Error);
             return false;
         }
         finally
@@ -3215,7 +3215,7 @@ public partial class MainWindow : Window
         {
             AppendLog($"× 写入失败: {ex.Message}");
             SetStatus("写入失败", StatusKind.Error);
-            MessageBox.Show(this, $"写入文件失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            ThemedDialog.Show(this, $"写入文件失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
@@ -3277,7 +3277,7 @@ public partial class MainWindow : Window
             return true;
         }
 
-        MessageBox.Show(this, "请先拖入或选择一个 *_dir.vpk、地图文件夹 或 .jsonc 文件。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+        ThemedDialog.Show(this, "请先拖入或选择一个 *_dir.vpk、地图文件夹 或 .jsonc 文件。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
         return false;
     }
 
@@ -3285,7 +3285,7 @@ public partial class MainWindow : Window
     {
         if ((loadedIsVpk || loadedPath is null) && string.IsNullOrWhiteSpace(MapNameBox.Text))
         {
-            MessageBox.Show(this, "地图名称不能为空。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ThemedDialog.Show(this, "地图名称不能为空。", "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
             return false;
         }
 
@@ -3294,7 +3294,7 @@ public partial class MainWindow : Window
             var repo = RepoPathBox.Text.Trim();
             if (!RepoWriter.IsValid(repo))
             {
-                MessageBox.Show(this, "配置仓库路径无效：需要同时包含 sharp\\configs 和 csgo\\cfg\\map-configs。\n\n请先选择正确的仓库路径，或取消勾选「写入配置仓库」。",
+                ThemedDialog.Show(this, "配置仓库路径无效：需要同时包含 sharp\\configs 和 csgo\\cfg\\map-configs。\n\n请先选择正确的仓库路径，或取消勾选「写入配置仓库」。",
                     "配置仓库无效", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return false;
             }
@@ -3302,7 +3302,7 @@ public partial class MainWindow : Window
             var authorText = AuthorBox.Text.Trim();
             if (!string.IsNullOrWhiteSpace(authorText) && TextHelper.ParseAuthors(authorText) is null)
             {
-                MessageBox.Show(this, "作者 SteamID64 格式不正确：应为 17 位数字且以 7656 开头（多个用逗号分隔），或留空跳过。",
+                ThemedDialog.Show(this, "作者 SteamID64 格式不正确：应为 17 位数字且以 7656 开头（多个用逗号分隔），或留空跳过。",
                     "SteamID64 无效", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return false;
             }
@@ -3552,7 +3552,7 @@ public partial class MainWindow : Window
 
     private void ClearCache_Click(object sender, RoutedEventArgs e)
     {
-        var confirm = MessageBox.Show(this, "确定要清空本地翻译缓存吗？下次翻译相同文本将重新调用在线引擎。",
+        var confirm = ThemedDialog.Show(this, "确定要清空本地翻译缓存吗？下次翻译相同文本将重新调用在线引擎。",
             "确认清空缓存", MessageBoxButton.YesNo, MessageBoxImage.Question);
 
         if (confirm != MessageBoxResult.Yes)
@@ -3664,14 +3664,14 @@ public partial class MainWindow : Window
             {
                 AppendLog($"√ Git 已就绪: {detected.VersionText}");
                 SetStatus("Git 安装/更新完成", StatusKind.Success);
-                MessageBox.Show(this, $"Git 已就绪：\n{detected.VersionText}\n\n无需重启软件即可使用「GitHub / PR」功能。",
+                ThemedDialog.Show(this, $"Git 已就绪：\n{detected.VersionText}\n\n无需重启软件即可使用「GitHub / PR」功能。",
                     "Git 安装完成", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             else
             {
                 AppendLog($"× winget 安装未成功: {output}");
                 SetStatus("winget 安装失败", StatusKind.Warning);
-                MessageBox.Show(this,
+                ThemedDialog.Show(this,
                     $"winget 安装未能完成：\n{output}\n\n建议点击旁边的「下载安装包」通过当前代理直接下载官方安装程序。",
                     "安装提示", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
@@ -3680,7 +3680,7 @@ public partial class MainWindow : Window
         {
             AppendLog($"× 安装 Git 异常: {ex.Message}");
             SetStatus("安装 Git 失败", StatusKind.Error);
-            MessageBox.Show(this, $"安装 Git 失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            ThemedDialog.Show(this, $"安装 Git 失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
@@ -3738,7 +3738,7 @@ public partial class MainWindow : Window
         {
             AppendLog($"× 下载或运行 Git 安装包失败: {ex.Message}");
             SetStatus("下载 Git 失败", StatusKind.Error);
-            MessageBox.Show(this,
+            ThemedDialog.Show(this,
                 $"下载 Git 安装包失败:\n{ex.Message}\n\n若无法直连 GitHub，请先在上方「网络代理设置」中配置代理，或点击「官网下载」。",
                 "下载失败", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
@@ -3782,7 +3782,7 @@ public partial class MainWindow : Window
 
         if (string.IsNullOrWhiteSpace(activeGitHubToken) || string.IsNullOrWhiteSpace(settings.GitHub.Username))
         {
-            MessageBox.Show(this, "请先切换到「GitHub / PR」标签页登录 GitHub 账号后再执行 Fork 与克隆。",
+            ThemedDialog.Show(this, "请先切换到「GitHub / PR」标签页登录 GitHub 账号后再执行 Fork 与克隆。",
                 "尚未登录 GitHub", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -3790,14 +3790,14 @@ public partial class MainWindow : Window
         var gitStatus = await GitService.DetectGitAsync();
         if (!gitStatus.Installed)
         {
-            MessageBox.Show(this, "未检测到 Git，请先点击上方的「一键安装 Git (winget)」或「下载安装包」安装 Git。",
+            ThemedDialog.Show(this, "未检测到 Git，请先点击上方的「一键安装 Git (winget)」或「下载安装包」安装 Git。",
                 "未安装 Git", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
         if (!TryParseOwnerRepo(ForkSourceRepoBox.Text, out var sourceOwner, out var sourceRepo))
         {
-            MessageBox.Show(this, "远端源仓库格式不正确，请填写如 https://github.com/fyscs/cs2 或 fyscs/cs2。",
+            ThemedDialog.Show(this, "远端源仓库格式不正确，请填写如 https://github.com/fyscs/cs2 或 fyscs/cs2。",
                 "仓库地址无效", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -3805,7 +3805,7 @@ public partial class MainWindow : Window
         var saveBase = ForkSaveDirBox.Text.Trim().Trim('"');
         if (string.IsNullOrWhiteSpace(saveBase))
         {
-            MessageBox.Show(this, "请先选择或填写本地保存位置。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            ThemedDialog.Show(this, "请先选择或填写本地保存位置。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
@@ -3825,7 +3825,7 @@ public partial class MainWindow : Window
 
         if (Directory.Exists(destDir) && Directory.EnumerateFileSystemEntries(destDir).Any())
         {
-            MessageBox.Show(this, $"目标文件夹已存在且不为空：\n{destDir}\n\n请选择一个空目录或其他保存位置。",
+            ThemedDialog.Show(this, $"目标文件夹已存在且不为空：\n{destDir}\n\n请选择一个空目录或其他保存位置。",
                 "目标目录非空", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -3910,7 +3910,7 @@ public partial class MainWindow : Window
             AppendLog(doneMsg);
             SetStatus("Fork 与克隆完成", StatusKind.Success);
 
-            MessageBox.Show(this,
+            ThemedDialog.Show(this,
                 $"Fork 并克隆已完成！\n\n本地路径：{destDir}\nFork (origin)：{fork.ForkOwner}/{fork.ForkRepo}\n源仓库 (upstream)：{sourceOwner}/{sourceRepo}\n"
                 + (detectedConfigDir is not null ? $"已自动配置仓库目录：{detectedConfigDir}" : string.Empty),
                 "克隆完成", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -3921,7 +3921,7 @@ public partial class MainWindow : Window
             ForkCloneStatusText.SetResourceReference(TextBlock.ForegroundProperty, "AccentDanger");
             AppendLog($"× Fork/克隆失败: {ex.Message}");
             SetStatus("Fork/克隆失败", StatusKind.Error);
-            MessageBox.Show(this, $"Fork 并克隆失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            ThemedDialog.Show(this, $"Fork 并克隆失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
@@ -4074,7 +4074,7 @@ public partial class MainWindow : Window
         var token = GitHubTokenBox.Password.Trim();
         if (string.IsNullOrWhiteSpace(token))
         {
-            MessageBox.Show(this, "请先在 Token 输入框中粘贴 GitHub Personal Access Token。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            ThemedDialog.Show(this, "请先在 Token 输入框中粘贴 GitHub Personal Access Token。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
@@ -4108,7 +4108,7 @@ public partial class MainWindow : Window
         {
             AppendLog($"× GitHub 登录失败: {ex.Message}");
             SetStatus("GitHub 登录失败", StatusKind.Error);
-            MessageBox.Show(this, ex.Message, "GitHub 登录失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            ThemedDialog.Show(this, ex.Message, "GitHub 登录失败", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
@@ -4329,7 +4329,7 @@ public partial class MainWindow : Window
         var selected = gitChanges.Where(f => f.IsSelected).ToList();
         if (selected.Count == 0)
         {
-            MessageBox.Show(this, "请先勾选要丢弃改动的文件。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            ThemedDialog.Show(this, "请先勾选要丢弃改动的文件。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
@@ -4347,7 +4347,7 @@ public partial class MainWindow : Window
             previewLines.Add($"  ... 等共 {selected.Count} 个文件");
         }
 
-        var confirm = MessageBox.Show(
+        var confirm = ThemedDialog.Show(
             this,
             $"确定要丢弃以下 {selected.Count} 个文件的未提交改动吗？\n\n{string.Join("\n", previewLines)}\n\n此操作将还原已修改/删除的文件，并永久删除未跟踪的新增文件，无法撤销。",
             "确认丢弃选中改动",
@@ -4384,7 +4384,7 @@ public partial class MainWindow : Window
         {
             AppendLog($"× 丢弃改动失败: {ex.Message}");
             SetStatus("丢弃改动失败", StatusKind.Error);
-            MessageBox.Show(this, $"丢弃选中改动失败：\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            ThemedDialog.Show(this, $"丢弃选中改动失败：\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
@@ -4618,7 +4618,7 @@ public partial class MainWindow : Window
         {
             if (!await GitService.LocalBranchExistsAsync(currentGitRepo.GitRoot, baseBranch))
             {
-                MessageBox.Show(this, $"本地不存在分支 {baseBranch}，请检查「目标分支」填写是否正确。", "分支不存在", MessageBoxButton.OK, MessageBoxImage.Warning);
+                ThemedDialog.Show(this, $"本地不存在分支 {baseBranch}，请检查「目标分支」填写是否正确。", "分支不存在", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -4633,7 +4633,7 @@ public partial class MainWindow : Window
         {
             AppendLog($"× 切换分支失败: {ex.Message}");
             SetStatus("切换分支失败", StatusKind.Error);
-            MessageBox.Show(this,
+            ThemedDialog.Show(this,
                 $"切换到 {baseBranch} 失败：\n{ex.Message}\n\n若工作区存在未提交的修改与主分支冲突，请先提交或还原修改后再切换。",
                 "切换分支失败", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
@@ -4688,7 +4688,7 @@ public partial class MainWindow : Window
         {
             AppendLog($"× 同步上游失败: {ex.Message}");
             SetStatus("同步失败", StatusKind.Error);
-            MessageBox.Show(this, ex.Message, "同步上游失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            ThemedDialog.Show(this, ex.Message, "同步上游失败", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
@@ -4707,7 +4707,7 @@ public partial class MainWindow : Window
 
         if (string.IsNullOrWhiteSpace(activeGitHubToken) || string.IsNullOrWhiteSpace(settings.GitHub.Username))
         {
-            MessageBox.Show(this, "请先在上方输入 GitHub Token 并点击「登录验证」。", "尚未登录 GitHub", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ThemedDialog.Show(this, "请先在上方输入 GitHub Token 并点击「登录验证」。", "尚未登录 GitHub", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
@@ -4716,20 +4716,20 @@ public partial class MainWindow : Window
             await RefreshGitStatusAsync(silent: true);
             if (currentGitRepo is null)
             {
-                MessageBox.Show(this, "当前配置仓库目录不是有效的 Git 仓库（或未安装 git）。", "Git 不可用", MessageBoxButton.OK, MessageBoxImage.Warning);
+                ThemedDialog.Show(this, "当前配置仓库目录不是有效的 Git 仓库（或未安装 git）。", "Git 不可用", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
         }
 
         if (!TryParseOwnerRepo(GhHeadRepoBox.Text, out var headOwner, out var headRepo))
         {
-            MessageBox.Show(this, "「推送到 (Fork)」格式不正确，应为 owner/repo（例如 1024TzKi/cs2）。", "仓库格式错误", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ThemedDialog.Show(this, "「推送到 (Fork)」格式不正确，应为 owner/repo（例如 1024TzKi/cs2）。", "仓库格式错误", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
         if (!TryParseOwnerRepo(GhBaseRepoBox.Text, out var baseOwner, out var baseRepo))
         {
-            MessageBox.Show(this, "「源仓库 (PR目标)」格式不正确，应为 owner/repo（例如 fyscs/cs2）。", "仓库格式错误", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ThemedDialog.Show(this, "「源仓库 (PR目标)」格式不正确，应为 owner/repo（例如 fyscs/cs2）。", "仓库格式错误", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
@@ -4742,13 +4742,13 @@ public partial class MainWindow : Window
         var selectedFiles = gitChanges.Where(f => f.IsSelected).Select(f => f.RelativePath).ToList();
         if (selectedFiles.Count == 0)
         {
-            MessageBox.Show(this, "没有勾选任何待提交的变更文件。请先写入配置并点击「刷新状态」。", "无变更文件", MessageBoxButton.OK, MessageBoxImage.Information);
+            ThemedDialog.Show(this, "没有勾选任何待提交的变更文件。请先写入配置并点击「刷新状态」。", "无变更文件", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
         if (string.IsNullOrWhiteSpace(targetBranch) || string.IsNullOrWhiteSpace(commitMsg) || string.IsNullOrWhiteSpace(prTitle))
         {
-            MessageBox.Show(this, "请填写推送分支名、Commit 信息和 PR 标题。", "信息不完整", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ThemedDialog.Show(this, "请填写推送分支名、Commit 信息和 PR 标题。", "信息不完整", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
@@ -4825,7 +4825,7 @@ public partial class MainWindow : Window
         {
             AppendLog($"× 提交/推送 PR 失败: {ex.Message}");
             SetStatus("推送 PR 失败", StatusKind.Error);
-            MessageBox.Show(this, ex.Message, "提交并推送 PR 失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            ThemedDialog.Show(this, ex.Message, "提交并推送 PR 失败", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
