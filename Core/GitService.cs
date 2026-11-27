@@ -800,6 +800,102 @@ internal static class GitService
         }
     }
 
+    public static async Task DiscardChangesAsync(
+        string gitRoot,
+        IReadOnlyList<GitChangedFile> files,
+        Action<string>? log = null,
+        CancellationToken ct = default)
+    {
+        if (files.Count == 0)
+        {
+            return;
+        }
+
+        var fullRoot = Path.GetFullPath(gitRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                       + Path.DirectorySeparatorChar;
+
+        var untrackedToDelete = new List<string>();
+        var stagedAddedToRemove = new List<string>();
+        var trackedToRestore = new List<string>();
+
+        foreach (var f in files)
+        {
+            var code = f.StatusCode.Trim();
+            if (code == "??")
+            {
+                untrackedToDelete.Add(f.RelativePath);
+            }
+            else if (code is "A" or "AM" or "AD")
+            {
+                stagedAddedToRemove.Add(f.RelativePath);
+            }
+            else
+            {
+                trackedToRestore.Add(f.RelativePath);
+            }
+        }
+
+        // 1. Unstage & restore tracked files back to HEAD
+        if (trackedToRestore.Count > 0)
+        {
+            var resetArgs = new List<string> { "reset", "-q", "HEAD", "--" };
+            resetArgs.AddRange(trackedToRestore);
+            await RunGitAsync(gitRoot, resetArgs, ct);
+
+            var coArgs = new List<string> { "checkout", "HEAD", "--" };
+            coArgs.AddRange(trackedToRestore);
+            var (coCode, _, coErr) = await RunGitAsync(gitRoot, coArgs, ct);
+            if (coCode != 0)
+            {
+                throw new InvalidOperationException($"还原已修改文件失败: {coErr.Trim()}");
+            }
+
+            foreach (var rel in trackedToRestore)
+            {
+                log?.Invoke($"  ↺ 已还原 {rel}");
+            }
+        }
+
+        // 2. Unstage & delete newly added staged files
+        if (stagedAddedToRemove.Count > 0)
+        {
+            var resetArgs = new List<string> { "reset", "-q", "HEAD", "--" };
+            resetArgs.AddRange(stagedAddedToRemove);
+            await RunGitAsync(gitRoot, resetArgs, ct);
+
+            foreach (var rel in stagedAddedToRemove)
+            {
+                DeleteSafeInsideRoot(fullRoot, gitRoot, rel, log);
+            }
+        }
+
+        // 3. Delete untracked files directly on disk
+        foreach (var rel in untrackedToDelete)
+        {
+            DeleteSafeInsideRoot(fullRoot, gitRoot, rel, log);
+        }
+    }
+
+    private static void DeleteSafeInsideRoot(string fullRootWithSep, string gitRoot, string relativePath, Action<string>? log)
+    {
+        var fullPath = Path.GetFullPath(Path.Combine(gitRoot, relativePath.Replace('/', Path.DirectorySeparatorChar)));
+        if (!fullPath.StartsWith(fullRootWithSep, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException($"拒绝删除仓库外路径: {relativePath}");
+        }
+
+        if (File.Exists(fullPath))
+        {
+            File.Delete(fullPath);
+            log?.Invoke($"  × 已删除新增文件 {relativePath}");
+        }
+        else if (Directory.Exists(fullPath))
+        {
+            Directory.Delete(fullPath, recursive: true);
+            log?.Invoke($"  × 已删除新增目录 {relativePath}");
+        }
+    }
+
     public static async Task<bool> LocalBranchExistsAsync(string gitRoot, string branchName, CancellationToken ct = default)
     {
         var (code, _, _) = await RunGitAsync(gitRoot, ["rev-parse", "--verify", "--quiet", $"refs/heads/{branchName}"], ct);

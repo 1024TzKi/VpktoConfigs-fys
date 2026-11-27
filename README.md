@@ -40,7 +40,7 @@
 | **奖励配置** | 独立编辑 `rewards/<map>.jsonc`，支持 1..N 关卡数增减、逐关编辑 6 项数值、第 1 关同步全部关卡、右侧实时预览 |
 | **Boss 配置** | 独立编辑 `bosses/<map>.jsonc`，支持 `Proxy` 模式与 `Counters` / `Breakables` / `Monsters` 三类血条配置增删改与实时预览 |
 | **预定参数** | 可视化编辑 `maps.json` 预定参数条目（`Admin`、`CertainTimes`、`Cooldown`、`Nomination`、`Price`、`RequiredOnline`、`RequiredPlayers`）并实时预览 |
-| **GitHub / PR** | PAT 加密登录、自动识别 `origin`/`upstream` 与当前分支、一键「切回主分支」/「Fetch 上游」、查看变更文件与 `git diff`、基于干净上游基线隔离建分支并一键推送创建/更新 PR |
+| **GitHub / PR** | PAT 加密登录、自动识别 `origin`/`upstream` 与当前分支、一键「切回主分支」/「同步上游」、查看变更文件与 `git diff`、支持「丢弃选中改动」（带二次确认）、基于干净上游基线隔离建分支并一键推送创建/更新 PR |
 | **翻译引擎与设置** | 配置默认翻译引擎、目标语言、请求间隔、网络代理（含连通性测试）、Git 环境检测与安装、Fork 并克隆远端配置仓库、各引擎 API 凭据及本地翻译缓存管理 |
 | **外观与主题** | 深色 / 浅色 / 自定义颜色模式、8 套预设主题、5 项核心颜色拾取与实时预览 |
 

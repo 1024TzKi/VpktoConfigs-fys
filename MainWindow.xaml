@@ -1042,7 +1042,8 @@
                                     <TextBlock x:Name="GitChangesTitleText" Text="本地变更文件（0 项）" Style="{DynamicResource SectionTitle}" Margin="0"/>
                                     <StackPanel Grid.Column="1" Orientation="Horizontal">
                                         <Button Content="全选" Padding="8,3" FontSize="11.5" Margin="0,0,4,0" Click="GhSelectAllChanges_Click"/>
-                                        <Button Content="全不选" Padding="8,3" FontSize="11.5" Click="GhUnselectAllChanges_Click"/>
+                                        <Button Content="全不选" Padding="8,3" FontSize="11.5" Margin="0,0,6,0" Click="GhUnselectAllChanges_Click"/>
+                                        <Button x:Name="BtnDiscardChanges" Content="丢弃选中改动" Style="{DynamicResource DangerButton}" Padding="8,3" FontSize="11.5" Click="GhDiscardSelectedChanges_Click" ToolTip="将选中的已修改/删除文件还原到 HEAD，并删除选中的未跟踪新增文件（操作不可撤销）"/>
                                     </StackPanel>
                                 </Grid>
 

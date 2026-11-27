@@ -4310,6 +4310,88 @@ public partial class MainWindow : Window
         FillPrTemplateFromContext(overwriteExistingTitleAndBody: true, preserveExistingBody: true);
     }
 
+    private async void GhDiscardSelectedChanges_Click(object sender, RoutedEventArgs e)
+    {
+        if (isBusy)
+        {
+            return;
+        }
+
+        if (currentGitRepo is null)
+        {
+            await RefreshGitStatusAsync(silent: false);
+            if (currentGitRepo is null)
+            {
+                return;
+            }
+        }
+
+        var selected = gitChanges.Where(f => f.IsSelected).ToList();
+        if (selected.Count == 0)
+        {
+            MessageBox.Show(this, "请先勾选要丢弃改动的文件。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var previewLines = selected
+            .Take(15)
+            .Select(f =>
+            {
+                var action = f.StatusCode.Trim() is "??" or "A" or "AM" or "AD" ? "删除新增" : "还原修改";
+                return $"  [{action}] {f.RelativePath}";
+            })
+            .ToList();
+
+        if (selected.Count > 15)
+        {
+            previewLines.Add($"  ... 等共 {selected.Count} 个文件");
+        }
+
+        var confirm = MessageBox.Show(
+            this,
+            $"确定要丢弃以下 {selected.Count} 个文件的未提交改动吗？\n\n{string.Join("\n", previewLines)}\n\n此操作将还原已修改/删除的文件，并永久删除未跟踪的新增文件，无法撤销。",
+            "确认丢弃选中改动",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning,
+            MessageBoxResult.No);
+
+        if (confirm != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        // Cancel any pending auto-save timers before discarding so they won't recreate discarded files
+        ClearPendingAutoSaves();
+
+        var gitRoot = currentGitRepo.GitRoot;
+        SetBusy(true, $"正在丢弃 {selected.Count} 个文件的改动...");
+        try
+        {
+            AppendLog($"--- 开始丢弃选中的 {selected.Count} 个文件改动 ---");
+            await GitService.DiscardChangesAsync(
+                gitRoot,
+                selected,
+                msg => Dispatcher.InvokeAsync(() => AppendLog(msg)));
+
+            ClearPendingAutoSaves();
+            SyncExistingRepoConfigsIfNeeded(force: true);
+            await RefreshGitStatusAsync(silent: true);
+
+            AppendLog($"√ 已丢弃 {selected.Count} 个文件的未提交改动。");
+            SetStatus($"已丢弃 {selected.Count} 个改动", StatusKind.Success);
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"× 丢弃改动失败: {ex.Message}");
+            SetStatus("丢弃改动失败", StatusKind.Error);
+            MessageBox.Show(this, $"丢弃选中改动失败：\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
     private void GhFillPrTemplate_Click(object sender, RoutedEventArgs e)
     {
         FillPrTemplateFromContext(overwriteExistingTitleAndBody: true, preserveExistingBody: false);
@@ -4820,6 +4902,7 @@ public partial class MainWindow : Window
         BtnGhLogin.IsEnabled = !busy;
         BtnSwitchToBaseBranch.IsEnabled = !busy;
         BtnSyncUpstream.IsEnabled = !busy;
+        BtnDiscardChanges.IsEnabled = !busy;
         BtnCreatePr.IsEnabled = !busy;
         BtnTestProxy.IsEnabled = !busy;
         BtnInstallGitWinget.IsEnabled = !busy;
