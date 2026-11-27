@@ -97,7 +97,7 @@ VpkToConfigs.exe "path\to\map_dir.vpk" --repo "path\to\cs2\2001" --author 765611
 
 ```text
 VpkToConfigs/
-├── VpkToConfigs.csproj          # .NET 10 Windows WPF 单文件工程
+├── VpkToConfigs.csproj          # .NET 11 Windows WPF 单文件工程
 ├── Program.cs                   # GUI / CLI 双模式入口与全局异常日志
 ├── App.xaml / App.xaml.cs       # 动态主题样式资源字典
 ├── MainWindow.xaml / .cs        # 主窗口与九大功能标签页交互
@@ -126,7 +126,7 @@ VpkToConfigs/
 ### 环境要求
 
 - Windows 10 / 11 (x64)
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)（包含 `Microsoft.WindowsDesktop.App`）
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0)（包含 `Microsoft.WindowsDesktop.App`）
 
 ### 调试构建
 
@@ -141,7 +141,7 @@ dotnet publish VpkToConfigs.csproj -c Release -r win-x64 `
   --self-contained true `
   -p:PublishSingleFile=true `
   -p:EnableCompressionInSingleFile=true `
-  -p:IncludeNativeLibrariesForSelfExtract=true `
+  -p:IncludeAllContentForSelfExtract=true `
   -p:DebugType=none `
   -o publish
 ```
