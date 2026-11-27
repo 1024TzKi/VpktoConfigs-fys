@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
@@ -254,6 +255,106 @@ internal sealed class BossConfigData
     public List<BossMonsterRow> Monsters { get; init; } = [];
 
     public bool HasAnyContent => Proxy || Counters.Count > 0 || Breakables.Count > 0 || Monsters.Count > 0;
+}
+
+internal sealed class EntWatchAbilityRow : INotifyPropertyChanged
+{
+    private string tag = string.Empty;
+    private string type = "button";
+    private string ev = "OnPressed";
+    private string hammerId = string.Empty;
+    private string measure = string.Empty;
+    private string container = string.Empty;
+    private int mode = 2;
+    private string cooldown = string.Empty;
+    private string maxUses = string.Empty;
+    private bool message = true;
+
+    public string Tag { get => tag; set => SetField(ref tag, value ?? string.Empty); }
+    public string Type { get => type; set => SetField(ref type, value ?? "button"); }
+    public string Event { get => ev; set => SetField(ref ev, value ?? "OnPressed"); }
+    public string HammerId { get => hammerId; set => SetField(ref hammerId, value ?? string.Empty); }
+    public string Measure { get => measure; set => SetField(ref measure, value ?? string.Empty); }
+    public string Container { get => container; set => SetField(ref container, value ?? string.Empty); }
+    public int Mode { get => mode; set => SetField(ref mode, value); }
+    public string Cooldown { get => cooldown; set => SetField(ref cooldown, value ?? string.Empty); }
+    public string MaxUses { get => maxUses; set => SetField(ref maxUses, value ?? string.Empty); }
+    public bool Message { get => message; set => SetField(ref message, value); }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void SetField<T>(ref T field, T val, [CallerMemberName] string? prop = null)
+    {
+        if (!EqualityComparer<T>.Default.Equals(field, val))
+        {
+            field = val;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(prop));
+        }
+    }
+}
+
+internal sealed class EntWatchItemRow : INotifyPropertyChanged
+{
+    private string name = string.Empty;
+    private string shortName = string.Empty;
+    private string weaponId = string.Empty;
+    private int team = 3;
+    private int slot = 1;
+    private int count = 1;
+    private bool ui = true;
+    private bool disabled;
+    private bool? prerequisite;
+    private string triggers = string.Empty;
+    private string hitboxes = string.Empty;
+
+    public string Name { get => name; set => SetField(ref name, value ?? string.Empty); }
+    public string ShortName { get => shortName; set => SetField(ref shortName, value ?? string.Empty); }
+    public string WeaponId { get => weaponId; set => SetField(ref weaponId, value ?? string.Empty); }
+    public int Team { get => team; set => SetField(ref team, value); }
+    public int Slot { get => slot; set => SetField(ref slot, value); }
+    public int Count { get => count; set => SetField(ref count, Math.Clamp(value, 1, 32)); }
+    public bool Ui { get => ui; set => SetField(ref ui, value); }
+    public bool Disabled { get => disabled; set => SetField(ref disabled, value); }
+
+    public bool? Prerequisite
+    {
+        get => prerequisite;
+        set
+        {
+            if (prerequisite != value)
+            {
+                prerequisite = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Prerequisite)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NoPrerequisite)));
+            }
+        }
+    }
+
+    public bool NoPrerequisite
+    {
+        get => prerequisite == false;
+        set => Prerequisite = value ? false : null;
+    }
+
+    public string Triggers { get => triggers; set => SetField(ref triggers, value ?? string.Empty); }
+    public string Hitboxes { get => hitboxes; set => SetField(ref hitboxes, value ?? string.Empty); }
+    public ObservableCollection<EntWatchAbilityRow> Abilities { get; } = [];
+
+    public int AbilityCount => Abilities.Count;
+
+    public void NotifyAbilityCountChanged()
+        => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AbilityCount)));
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void SetField<T>(ref T field, T val, [CallerMemberName] string? prop = null)
+    {
+        if (!EqualityComparer<T>.Default.Equals(field, val))
+        {
+            field = val;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(prop));
+        }
+    }
 }
 
 internal sealed class MapCfgItem : INotifyPropertyChanged
@@ -603,6 +704,8 @@ internal sealed class Options
     public bool NoBackup { get; init; }
     public bool Quiet { get; init; }
     public bool BossesOnly { get; init; }
+    public bool EntWatchOnly { get; init; }
+    public string? AuditEntWatchPath { get; init; }
 
     public static Options? Parse(string[] args)
     {
@@ -627,6 +730,8 @@ internal sealed class Options
         var noBackup = false;
         var quiet = false;
         var bossesOnly = false;
+        var entWatchOnly = false;
+        string? auditEntWatchPath = null;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -694,20 +799,26 @@ internal sealed class Options
                 case "--bosses":
                     bossesOnly = true;
                     break;
+                case "--entwatch":
+                    entWatchOnly = true;
+                    break;
+                case "--audit-entwatch":
+                    auditEntWatchPath = args[++i];
+                    break;
                 default:
                     positional.Add(args[i]);
                     break;
             }
         }
 
-        if (positional.Count == 0)
+        if (positional.Count == 0 && auditEntWatchPath is null)
         {
             return null;
         }
 
         return new Options
         {
-            Input = Path.GetFullPath(positional[0]),
+            Input = positional.Count > 0 ? Path.GetFullPath(positional[0]) : Path.GetFullPath(auditEntWatchPath!),
             Output = positional.Count > 1 ? Path.GetFullPath(positional[1]) : null,
             Provider = provider,
             Key = key,
@@ -729,6 +840,8 @@ internal sealed class Options
             NoBackup = noBackup,
             Quiet = quiet,
             BossesOnly = bossesOnly,
+            EntWatchOnly = entWatchOnly,
+            AuditEntWatchPath = auditEntWatchPath is not null ? Path.GetFullPath(auditEntWatchPath) : null,
         };
     }
 }

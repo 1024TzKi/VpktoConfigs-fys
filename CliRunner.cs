@@ -28,6 +28,11 @@ internal static class CliRunner
 
         NetworkHelper.ApplyProxy(AppSettings.Load().Proxy);
 
+        if (options.AuditEntWatchPath is not null)
+        {
+            return RunAuditEntWatch(options);
+        }
+
         Console.WriteLine($"VpkToConfigs - {options.Provider} -> {options.TargetLanguage}");
 
         var (resolved, warning, isVpk) = MapExtractor.ResolveInputPath(options.Input);
@@ -67,6 +72,8 @@ internal static class CliRunner
             NoBackup = options.NoBackup,
             Quiet = options.Quiet,
             BossesOnly = options.BossesOnly,
+            EntWatchOnly = options.EntWatchOnly,
+            AuditEntWatchPath = options.AuditEntWatchPath,
         };
 
         if (resolvedOptions.BossesOnly)
@@ -78,6 +85,17 @@ internal static class CliRunner
             }
 
             return RunBossesVpk(resolvedOptions);
+        }
+
+        if (resolvedOptions.EntWatchOnly)
+        {
+            if (!isVpk)
+            {
+                Console.Error.WriteLine("--entwatch 仅支持 VPK 或地图文件夹输入。");
+                return 1;
+            }
+
+            return RunEntWatchVpk(resolvedOptions);
         }
 
         return isVpk
@@ -324,6 +342,114 @@ internal static class CliRunner
         return 0;
     }
 
+    private static int RunEntWatchVpk(Options options)
+    {
+        EntWatchExtractionResult res;
+        try
+        {
+            res = EntWatchExtractor.ExtractFromVpk(options.Input, options.MapName, Console.WriteLine);
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine("解析 VPK 神器实体失败：" + e.Message);
+            return 1;
+        }
+
+        var map = (options.MapName ?? res.MapName).ToLowerInvariant();
+        var jsonc = EntWatchExtractor.BuildJsonc(res.Items);
+        var hmCnt = res.Items.Count(x => x.Team == 3);
+        var zmCnt = res.Items.Count(x => x.Team == 2);
+        var abCnt = res.Items.Sum(x => x.Abilities.Count);
+        var p0 = res.ValidationIssues.Count(i => i.Severity == "P0");
+        var p1 = res.ValidationIssues.Count(i => i.Severity == "P1");
+        var p2 = res.ValidationIssues.Count(i => i.Severity == "P2");
+
+        Console.WriteLine($"地图: {map}（实体 {res.EntityCount}）| 神器={res.Items.Count} (人类={hmCnt}, 僵尸={zmCnt}) | 技能={abCnt} | CI校验: P0={p0}, P1={p1}, P2={p2}");
+        if (res.HasPointScript)
+        {
+            Console.WriteLine("提示: 检测到地图含 point_script/logic_script，部分脚本托管的冷却/次数建议人工核对。");
+        }
+        foreach (var iss in res.ValidationIssues.Take(10))
+        {
+            Console.WriteLine($"  [{iss.Severity}][{iss.Code}] {iss.Subject}: {iss.Detail}");
+        }
+
+        if (options.DryRun)
+        {
+            Console.WriteLine("(dry run) 未写入文件。");
+            return p0 > 0 ? 2 : 0;
+        }
+
+        string outPath;
+        if (options.Output is not null)
+        {
+            outPath = Directory.Exists(options.Output)
+                ? Path.Combine(options.Output, map + ".jsonc")
+                : options.Output;
+        }
+        else
+        {
+            var settings = AppSettings.Load();
+            var repo = ResolveRepo(options, settings);
+            outPath = repo is not null && RepoWriter.HasEntWatchDirectory(repo)
+                ? Path.Combine(repo, "sharp", "configs", "entWatches", map + ".jsonc")
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), map + ".jsonc");
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outPath))!);
+        File.WriteAllText(outPath, jsonc.Replace("\r\n", "\n"), new System.Text.UTF8Encoding(false));
+        Console.WriteLine($"已生成 EntWatch v28 配置: {outPath}");
+        return p0 > 0 ? 2 : 0;
+    }
+
+    private static int RunAuditEntWatch(Options options)
+    {
+        var cfgPath = options.AuditEntWatchPath!;
+        if (!File.Exists(cfgPath))
+        {
+            Console.Error.WriteLine($"找不到 EntWatch 配置文件: {cfgPath}");
+            return 1;
+        }
+
+        var rawBytes = File.ReadAllBytes(cfgPath);
+        var rawText = System.Text.Encoding.UTF8.GetString(rawBytes);
+        var issues = EntWatchExtractor.ValidateJsonc(rawText, rawBytes);
+
+        // If a VPK or folder was also passed as positional Input (different from cfgPath), cross-audit against VPK!
+        if (!string.Equals(Path.GetFullPath(options.Input), Path.GetFullPath(cfgPath), StringComparison.OrdinalIgnoreCase))
+        {
+            var (resolved, _, isVpk) = MapExtractor.ResolveInputPath(options.Input);
+            if (isVpk && resolved is not null)
+            {
+                try
+                {
+                    var (_, parsedItems) = EntWatchExtractor.ParseJsonc(rawText);
+                    var vpkAudit = EntWatchExtractor.AuditAgainstVpk(parsedItems, resolved, options.MapName, Console.WriteLine);
+                    // Merge VPK-specific LUMP_* issues (avoid duplicating CI issues)
+                    foreach (var vi in vpkAudit.Issues.Where(x => x.Code.StartsWith("LUMP_", StringComparison.Ordinal)))
+                    {
+                        issues.Add(vi);
+                    }
+                    Console.WriteLine($"已对照 VPK {vpkAudit.MapName}（{vpkAudit.EntityCount} 个实体）完成交叉校验。");
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"VPK 交叉校验失败: {ex.Message}");
+                }
+            }
+        }
+
+        var p0 = issues.Count(i => i.Severity == "P0");
+        var p1 = issues.Count(i => i.Severity == "P1");
+        var p2 = issues.Count(i => i.Severity == "P2");
+        Console.WriteLine($"EntWatch v28 校验结果 ({Path.GetFileName(cfgPath)}): 共 {issues.Count} 处（P0={p0}, P1={p1}, P2={p2}）");
+        foreach (var iss in issues)
+        {
+            Console.WriteLine($"  [{iss.Severity}][{iss.Code}] {iss.Subject}: {iss.Detail}");
+        }
+        return p0 > 0 ? 2 : 0;
+    }
+
     private static string? ResolveRepo(Options options, AppSettings settings)
     {
         if (options.Repo is not null)
@@ -366,14 +492,16 @@ internal static class CliRunner
     private static void Usage()
     {
         Console.WriteLine("""
-            VpkToConfigs v2.1 (GUI + CLI)
+            VpkToConfigs v2.2 (GUI + CLI)
             直接双击运行启动图形界面；或传入命令行参数进入 CLI 模式：
 
             Usage: VpkToConfigs.exe <file.jsonc | xxx_dir.vpk | folder> [output] [options]
 
-              --cli               强制使用命令行模式
-              --bosses            从 VPK 智能提取 Boss 配置并输出 bosses/<map>.jsonc（支持 --dry）
-              --provider <name>   auto (default) | bing | youdao | baidu | tencent | mymemory | openai
+              --cli                      强制使用命令行模式
+              --bosses                   从 VPK 智能提取 Boss 配置并输出 bosses/<map>.jsonc（支持 --dry）
+              --entwatch                 从 VPK 智能提取 EntWatch v28 神器配置（支持 --dry）
+              --audit-entwatch <jsonc>   按 v28 CI 规范校验指定神器配置（若同时传入 VPK 则交叉核验实体）
+              --provider <name>          auto (default) | bing | youdao | baidu | tencent | mymemory | openai
               --appid <id>        baidu appid (env BAIDU_APPID)
               --secret <key>      baidu secret key (env BAIDU_SECRET)
               --secret-id <id>    tencent secret id (env TENCENT_SECRET_ID)

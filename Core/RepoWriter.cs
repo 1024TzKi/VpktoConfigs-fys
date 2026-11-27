@@ -838,5 +838,17 @@ internal static class RepoWriter
         return true;
     }
 
+    public static string BuildEntWatch(IReadOnlyList<EntWatchItemRow> items, string? existingHeader = null)
+        => EntWatchExtractor.BuildJsonc(items, existingHeader);
+
+    public static bool HasEntWatchDirectory(string? repo)
+        => !string.IsNullOrWhiteSpace(repo) && Directory.Exists(Path.Combine(repo, "sharp", "configs", "entWatches"));
+
+    public static void WriteEntWatch(string repo, string map, IReadOnlyList<EntWatchItemRow> items, string? existingHeader = null, Action<string>? log = null)
+    {
+        var path = Path.Combine(repo, "sharp", "configs", "entWatches", map.ToLowerInvariant() + ".jsonc");
+        WriteFileInPlace(repo, path, BuildEntWatch(items, existingHeader), log);
+    }
+
     private static string Normalize(string content) => content.Replace("\r\n", "\n");
 }

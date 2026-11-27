@@ -33,6 +33,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<BossCounterRow> bossCounters = [];
     private readonly ObservableCollection<BossBreakableRow> bossBreakables = [];
     private readonly ObservableCollection<BossMonsterRow> bossMonsters = [];
+    private readonly ObservableCollection<EntWatchItemRow> entWatchItems = [];
     private readonly ObservableCollection<GitChangedFile> gitChanges = [];
 
     private GitRepoInfo? currentGitRepo;
@@ -47,15 +48,17 @@ public partial class MainWindow : Window
     private string? activeCfgBaseTemplate;
     private string? activeRewardsHeader;
     private string? activeBossesHeader;
+    private string? activeEntWatchHeader;
     private IReadOnlyDictionary<string, string>? lastExtractedBossHammerIds;
     private bool hasExistingCfg;
     private bool hasExistingRewards;
     private bool hasExistingBosses;
+    private bool hasExistingEntWatch;
     private bool bossesEdited;
     private bool hasExistingMaps;
     private bool hasExistingTranslations;
     private string? lastSyncedRepoMapKey;
-    private enum AutoSaveKind { Translations, MapCfg, Rewards, Bosses, MapsJson, MappersJson }
+    private enum AutoSaveKind { Translations, MapCfg, Rewards, Bosses, EntWatch, MapsJson, MappersJson }
 
     private readonly HashSet<AutoSaveKind> pendingAutoSaves = [];
     private readonly DispatcherTimer autoSaveTimer;
@@ -91,6 +94,7 @@ public partial class MainWindow : Window
         BossCountersGrid.ItemsSource = bossCounters;
         BossBreakablesGrid.ItemsSource = bossBreakables;
         BossMonstersGrid.ItemsSource = bossMonsters;
+        EntWatchItemsGrid.ItemsSource = entWatchItems;
 
         GitChangesGrid.ItemsSource = gitChanges;
 
@@ -105,6 +109,7 @@ public partial class MainWindow : Window
         UpdatePreviewList();
         UpdateGridStats();
         UpdateBossesPreview();
+        UpdateEntWatchPreview();
 
         SourceInitialized += (_, _) => ThemeManager.Apply(settings.Theme, this);
         Loaded += async (_, _) =>
@@ -698,6 +703,20 @@ public partial class MainWindow : Window
                 savedLabels.Add($"bosses/{map}.jsonc");
             }
 
+            if (kinds.Contains(AutoSaveKind.EntWatch) && validRepo && RepoWriter.HasEntWatchDirectory(repo) && entWatchItems.Count > 0)
+            {
+                var snapshot = entWatchItems.ToList();
+                var ciErrs = EntWatchExtractor.ValidateJsonc(EntWatchExtractor.BuildJsonc(snapshot, activeEntWatchHeader))
+                    .Count(x => x.Severity == "P0");
+                if (ciErrs == 0)
+                {
+                    RepoWriter.WriteEntWatch(repo, map, snapshot, activeEntWatchHeader, AppendLog);
+                    hasExistingEntWatch = true;
+                    UpdateEntWatchPreview();
+                    savedLabels.Add($"entWatches/{map.ToLowerInvariant()}.jsonc");
+                }
+            }
+
             if (kinds.Contains(AutoSaveKind.MapsJson) && validRepo)
             {
                 RepoWriter.Write(
@@ -818,22 +837,26 @@ public partial class MainWindow : Window
 
         if (!RepoWriter.IsValid(repo) || string.IsNullOrWhiteSpace(map))
         {
-            if (hasExistingCfg || hasExistingRewards || hasExistingBosses || hasExistingMaps || hasExistingTranslations)
+            if (hasExistingCfg || hasExistingRewards || hasExistingBosses || hasExistingEntWatch || hasExistingMaps || hasExistingTranslations)
             {
                 activeCfgBaseTemplate = null;
                 activeRewardsHeader = null;
                 activeBossesHeader = null;
+                activeEntWatchHeader = null;
                 hasExistingCfg = false;
                 hasExistingRewards = false;
                 hasExistingBosses = false;
+                hasExistingEntWatch = false;
                 bossesEdited = false;
                 hasExistingMaps = false;
                 hasExistingTranslations = false;
                 lastSyncedRepoMapKey = null;
                 LoadBossConfigToUi(null);
+                LoadEntWatchToUi(null);
                 UpdateMapCfgPreview();
                 UpdateRewardsPreview();
                 UpdateBossesPreview();
+                UpdateEntWatchPreview();
                 UpdateMapsEntryPreview();
                 if (TranslationsSourceText is not null)
                 {
@@ -908,6 +931,21 @@ public partial class MainWindow : Window
             hasExistingBosses = false;
             bossesEdited = false;
             LoadBossConfigToUi(null);
+        }
+
+        // 3.5 entWatches/<map>.jsonc
+        if (existing.EntWatchItems is not null)
+        {
+            activeEntWatchHeader = existing.EntWatchHeader;
+            hasExistingEntWatch = true;
+            LoadEntWatchToUi(existing.EntWatchItems);
+            loadedParts.Add($"entWatches({existing.EntWatchItems.Count}把)");
+        }
+        else
+        {
+            activeEntWatchHeader = null;
+            hasExistingEntWatch = false;
+            LoadEntWatchToUi(null);
         }
 
         // 4. maps.json
@@ -991,6 +1029,7 @@ public partial class MainWindow : Window
         UpdateMapCfgPreview();
         UpdateRewardsPreview();
         UpdateBossesPreview();
+        UpdateEntWatchPreview();
         UpdateMapsEntryPreview();
         UpdatePreviewList();
 
@@ -2053,6 +2092,516 @@ public partial class MainWindow : Window
             await File.WriteAllTextAsync(dialog.FileName, content, new System.Text.UTF8Encoding(false));
             AppendLog($"√ 已保存 bosses 配置到 {dialog.FileName}");
             SetStatus("bosses 已保存", StatusKind.Success);
+        }
+    }
+
+    // ------------------------------------------------------------------ EntWatch v28 Tab Logic
+
+    private void LoadEntWatchToUi(List<EntWatchItemRow>? items)
+    {
+        suppressSync = true;
+        try
+        {
+            foreach (var old in entWatchItems)
+            {
+                old.PropertyChanged -= EntWatchItem_PropertyChanged;
+                foreach (var ab in old.Abilities) ab.PropertyChanged -= EntWatchAbility_PropertyChanged;
+            }
+            entWatchItems.Clear();
+
+            if (items is not null)
+            {
+                foreach (var it in items)
+                {
+                    it.PropertyChanged += EntWatchItem_PropertyChanged;
+                    foreach (var ab in it.Abilities) ab.PropertyChanged += EntWatchAbility_PropertyChanged;
+                    entWatchItems.Add(it);
+                }
+            }
+
+            if (entWatchItems.Count > 0)
+            {
+                EntWatchItemsGrid.SelectedIndex = 0;
+                EntWatchAbilitiesGrid.ItemsSource = entWatchItems[0].Abilities;
+            }
+            else
+            {
+                EntWatchAbilitiesGrid.ItemsSource = null;
+            }
+        }
+        finally
+        {
+            suppressSync = false;
+        }
+
+        UpdateEntWatchAbilityHeader();
+        UpdateEntWatchPreview();
+    }
+
+    private void EntWatchItemsGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (EntWatchAbilitiesGrid is null) return;
+        EntWatchAbilitiesGrid.ItemsSource = EntWatchItemsGrid.SelectedItem is EntWatchItemRow item ? item.Abilities : null;
+        UpdateEntWatchAbilityHeader();
+    }
+
+    private void UpdateEntWatchAbilityHeader()
+    {
+        if (EntWatchAbilityHeaderText is null) return;
+        if (EntWatchItemsGrid?.SelectedItem is EntWatchItemRow item)
+        {
+            EntWatchAbilityHeaderText.Text = $"「{item.Name}」(weaponId={item.WeaponId}) 的技能列表 ({item.Abilities.Count}) — mode: 0无 1提示 2CD 3次数 4次+CD 5N次CD 6/7燃料 8计数";
+        }
+        else
+        {
+            EntWatchAbilityHeaderText.Text = "选中神器的技能列表 (abilities) — mode: 0无 1提示 2CD 3次数 4次+CD 5N次CD 6/7燃料 8计数";
+        }
+    }
+
+    private void EntWatchItem_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (suppressSync) return;
+        UpdateEntWatchAbilityHeader();
+        UpdateEntWatchPreview();
+        ScheduleAutoSave(AutoSaveKind.EntWatch);
+    }
+
+    private void EntWatchAbility_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (suppressSync) return;
+        UpdateEntWatchPreview();
+        ScheduleAutoSave(AutoSaveKind.EntWatch);
+    }
+
+    private void EntWatchGrid_CellEditEnding(object sender, DataGridCellEditEndingEventArgs e)
+    {
+        Dispatcher.InvokeAsync(() =>
+        {
+            UpdateEntWatchAbilityHeader();
+            UpdateEntWatchPreview();
+            ScheduleAutoSave(AutoSaveKind.EntWatch);
+        }, DispatcherPriority.Background);
+    }
+
+    private void CommitEntWatchGrids()
+    {
+        EntWatchItemsGrid.CommitEdit(DataGridEditingUnit.Cell, true);
+        EntWatchItemsGrid.CommitEdit(DataGridEditingUnit.Row, true);
+        EntWatchAbilitiesGrid.CommitEdit(DataGridEditingUnit.Cell, true);
+        EntWatchAbilitiesGrid.CommitEdit(DataGridEditingUnit.Row, true);
+    }
+
+    private void AddEntWatchItem_Click(object sender, RoutedEventArgs e)
+    {
+        var item = new EntWatchItemRow
+        {
+            Name = "新神器",
+            ShortName = "神器",
+            WeaponId = string.Empty,
+            Team = 3,
+            Slot = 1,
+            Count = 1,
+            Ui = true,
+        };
+        item.PropertyChanged += EntWatchItem_PropertyChanged;
+        entWatchItems.Add(item);
+        EntWatchItemsGrid.SelectedItem = item;
+        EntWatchItemsGrid.ScrollIntoView(item);
+        UpdateEntWatchPreview();
+    }
+
+    private void DeleteEntWatchItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (EntWatchItemsGrid.SelectedItem is not EntWatchItemRow item) return;
+        item.PropertyChanged -= EntWatchItem_PropertyChanged;
+        foreach (var ab in item.Abilities) ab.PropertyChanged -= EntWatchAbility_PropertyChanged;
+        entWatchItems.Remove(item);
+        if (entWatchItems.Count > 0) EntWatchItemsGrid.SelectedIndex = 0;
+        else EntWatchAbilitiesGrid.ItemsSource = null;
+        UpdateEntWatchAbilityHeader();
+        UpdateEntWatchPreview();
+        ScheduleAutoSave(AutoSaveKind.EntWatch);
+    }
+
+    private void AddEntWatchAbility_Click(object sender, RoutedEventArgs e)
+    {
+        if (EntWatchItemsGrid.SelectedItem is not EntWatchItemRow item)
+        {
+            ThemedDialog.Show(this, "请先在上方神器列表中选中一把神器。", "未选中神器", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var ab = new EntWatchAbilityRow
+        {
+            Type = "button",
+            Event = "OnPressed",
+            HammerId = string.Empty,
+            Mode = 2,
+            Cooldown = "60",
+            Message = true,
+        };
+        ab.PropertyChanged += EntWatchAbility_PropertyChanged;
+        item.Abilities.Add(ab);
+        item.NotifyAbilityCountChanged();
+        EntWatchAbilitiesGrid.SelectedItem = ab;
+        UpdateEntWatchAbilityHeader();
+        UpdateEntWatchPreview();
+        ScheduleAutoSave(AutoSaveKind.EntWatch);
+    }
+
+    private void DeleteEntWatchAbility_Click(object sender, RoutedEventArgs e)
+    {
+        if (EntWatchItemsGrid.SelectedItem is not EntWatchItemRow item) return;
+        if (EntWatchAbilitiesGrid.SelectedItem is not EntWatchAbilityRow ab) return;
+        ab.PropertyChanged -= EntWatchAbility_PropertyChanged;
+        item.Abilities.Remove(ab);
+        item.NotifyAbilityCountChanged();
+        UpdateEntWatchAbilityHeader();
+        UpdateEntWatchPreview();
+        ScheduleAutoSave(AutoSaveKind.EntWatch);
+    }
+
+    private void UpdateEntWatchPreview()
+    {
+        if (EntWatchPreviewBox is null) return;
+
+        var map = MapNameBox?.Text?.Trim()?.ToLowerInvariant();
+        var repo = RepoPathBox?.Text?.Trim();
+        var hasEwDir = RepoWriter.HasEntWatchDirectory(repo);
+        var sourceTag = hasExistingEntWatch
+            ? "（仓库现有）"
+            : hasEwDir ? "（新建 v28 配置）" : "（独立导出模式）";
+
+        EntWatchPreviewTitle.Text = string.IsNullOrWhiteSpace(map)
+            ? "entWatches/<map>.jsonc 实时预览 (v28)"
+            : $"entWatches/{map}.jsonc {sourceTag}";
+
+        var hmCnt = entWatchItems.Count(x => x.Team == 3);
+        var zmCnt = entWatchItems.Count(x => x.Team == 2);
+        var abCnt = entWatchItems.Sum(x => x.Abilities.Count);
+        EntWatchStatsText.Text = $"神器: {entWatchItems.Count}  ·  人类: {hmCnt}  ·  僵尸: {zmCnt}  ·  技能: {abCnt}";
+
+        var jsonc = EntWatchExtractor.BuildJsonc(entWatchItems, activeEntWatchHeader);
+        EntWatchPreviewBox.Text = jsonc;
+
+        if (entWatchItems.Count == 0)
+        {
+            EntWatchCiBadgeText.Text = "v28 格式就绪";
+            EntWatchCiBadgeText.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+            return;
+        }
+
+        var issues = EntWatchExtractor.ValidateJsonc(jsonc);
+        var p0 = issues.Count(x => x.Severity == "P0");
+        var p2 = issues.Count(x => x.Severity == "P2");
+        if (p0 == 0 && p2 == 0)
+        {
+            EntWatchCiBadgeText.Text = "✔ v28 CI 校验通过";
+            EntWatchCiBadgeText.SetResourceReference(TextBlock.ForegroundProperty, "TextPreviewAction");
+        }
+        else if (p0 == 0)
+        {
+            EntWatchCiBadgeText.Text = $"✔ CI 通过（{p2} 项 HUD 提醒）";
+            EntWatchCiBadgeText.SetResourceReference(TextBlock.ForegroundProperty, "TextAccent");
+        }
+        else
+        {
+            EntWatchCiBadgeText.Text = $"⚠ 发现 {p0} 项 CI/运行期错误";
+            EntWatchCiBadgeText.Foreground = Brushes.IndianRed;
+        }
+    }
+
+    private void CopyEntWatchPreview_Click(object sender, RoutedEventArgs e)
+    {
+        CommitEntWatchGrids();
+        UpdateEntWatchPreview();
+        Clipboard.SetText(EntWatchPreviewBox.Text);
+        SetStatus("EntWatch 配置已复制", StatusKind.Success);
+    }
+
+    private async void ExtractEntWatchFromVpk_Click(object sender, RoutedEventArgs e)
+    {
+        if (isBusy) return;
+
+        var vpkPath = ResolveVpkForBossOperation();
+        if (vpkPath is null)
+        {
+            ThemedDialog.Show(this, "请先拖入或选择一个 CS2 地图 VPK 文件。", "未加载 VPK", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        CommitEntWatchGrids();
+        var mapHint = MapNameBox.Text.Trim();
+        SetBusy(true, "正在从 VPK 智能提取神器...");
+        MainProgress.IsIndeterminate = true;
+        ProgressText.Text = $"正在分析 {Path.GetFileName(vpkPath)} 的武器、触发器与技能实体链...";
+
+        try
+        {
+            var res = await Task.Run(() => EntWatchExtractor.ExtractFromVpk(
+                vpkPath,
+                string.IsNullOrWhiteSpace(mapHint) ? null : mapHint,
+                msg => Dispatcher.InvokeAsync(() => AppendLog(msg))));
+
+            if (res.Items.Count == 0)
+            {
+                EntWatchHintText.Text = $"已扫描 {res.EntityCount} 个实体，未检出 weapon_* 神器";
+                AppendLog($"EntWatch 提取完成 ({res.MapName}): 0 把武器");
+                SetStatus("未检出神器", StatusKind.Warning);
+                ThemedDialog.Show(this, $"已扫描 {res.EntityCount} 个实体，未在地图 {res.MapName} 中找到可追踪武器实体。", "提取结果", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            // Preserve existing custom Chinese names & tags on matched weaponId
+            var oldByWid = entWatchItems
+                .Where(x => !string.IsNullOrWhiteSpace(x.WeaponId))
+                .GroupBy(x => x.WeaponId.Trim(), StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+
+            foreach (var it in res.Items)
+            {
+                if (oldByWid.TryGetValue(it.WeaponId, out var prev))
+                {
+                    if (!string.IsNullOrWhiteSpace(prev.Name) && !prev.Name.StartsWith("[PR#]", StringComparison.Ordinal)) it.Name = prev.Name;
+                    if (!string.IsNullOrWhiteSpace(prev.ShortName) && !prev.ShortName.StartsWith("[PR#]", StringComparison.Ordinal)) it.ShortName = prev.ShortName;
+                }
+            }
+
+            if (entWatchItems.Count > 0)
+            {
+                var hm = res.Items.Count(x => x.Team == 3);
+                var zm = res.Items.Count(x => x.Team == 2);
+                var abs = res.Items.Sum(x => x.Abilities.Count);
+                var confirm = ThemedDialog.Show(
+                    this,
+                    $"已从 {res.MapName}（{res.EntityCount} 个实体）提取出：\n" +
+                    $"• 神器总数: {res.Items.Count}（人类 {hm} / 僵尸 {zm}）\n" +
+                    $"• 技能总数: {abs}\n\n" +
+                    "是否用提取结果替换当前神器配置列表？\n（已匹配 weaponId 的自定义中文名称会自动保留）",
+                    "覆盖当前神器配置？",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+                if (confirm != MessageBoxResult.Yes)
+                {
+                    SetStatus("已取消覆盖", StatusKind.Warning);
+                    return;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(MapNameBox.Text))
+            {
+                suppressSync = true;
+                try { MapNameBox.Text = res.MapName.ToLowerInvariant(); }
+                finally { suppressSync = false; }
+            }
+
+            LoadEntWatchToUi(res.Items);
+            ScheduleAutoSave(AutoSaveKind.EntWatch);
+
+            var p0 = res.ValidationIssues.Count(i => i.Severity == "P0");
+            var summary = $"已提取 {res.MapName}: {res.Items.Count} 把神器 / {res.Items.Sum(x => x.Abilities.Count)} 条技能 · CI 错误={p0}";
+            if (res.HasPointScript) summary += " · 含 point_script（请复核脚本 CD）";
+            EntWatchHintText.Text = summary;
+            AppendLog("⚡ " + summary);
+            ProgressText.Text = summary;
+            SetStatus("神器提取完成", p0 == 0 ? StatusKind.Success : StatusKind.Warning);
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"× 智能提取神器失败: {ex.Message}");
+            SetStatus("神器提取失败", StatusKind.Error);
+            ThemedDialog.Show(this, $"提取神器失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            MainProgress.IsIndeterminate = false;
+            SetBusy(false);
+        }
+    }
+
+    private async void AuditEntWatch_Click(object sender, RoutedEventArgs e)
+    {
+        if (isBusy) return;
+        CommitEntWatchGrids();
+        UpdateEntWatchPreview();
+
+        var snapshot = entWatchItems.ToList();
+        var jsonc = EntWatchExtractor.BuildJsonc(snapshot, activeEntWatchHeader);
+        var hasVpk = loadedIsVpk && !string.IsNullOrWhiteSpace(loadedPath) && File.Exists(loadedPath);
+
+        List<EntWatchIssue> issues;
+        string scopeLabel;
+
+        if (hasVpk)
+        {
+            var vpkPath = loadedPath!;
+            var mapHint = MapNameBox.Text.Trim();
+            SetBusy(true, "正在执行 EntWatch CI + VPK 交叉校验...");
+            MainProgress.IsIndeterminate = true;
+            try
+            {
+                var audit = await Task.Run(() => EntWatchExtractor.AuditAgainstVpk(
+                    snapshot,
+                    vpkPath,
+                    string.IsNullOrWhiteSpace(mapHint) ? null : mapHint,
+                    msg => Dispatcher.InvokeAsync(() => AppendLog(msg))));
+                issues = audit.Issues;
+                scopeLabel = $"{audit.MapName}（v28 CI + {audit.EntityCount} 个 VPK 实体）";
+            }
+            catch (Exception ex)
+            {
+                AppendLog($"× EntWatch 校验失败: {ex.Message}");
+                SetStatus("校验失败", StatusKind.Error);
+                ThemedDialog.Show(this, $"EntWatch 校验失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+            finally
+            {
+                MainProgress.IsIndeterminate = false;
+                SetBusy(false);
+            }
+        }
+        else
+        {
+            issues = EntWatchExtractor.ValidateJsonc(jsonc);
+            scopeLabel = "纯 v28 CI 静态格式校验（未加载 VPK，未核验实体）";
+        }
+
+        if (issues.Count == 0)
+        {
+            EntWatchHintText.Text = $"✔ 校验通过：{scopeLabel}，0 个问题";
+            AppendLog($"✔ EntWatch 校验通过 ({scopeLabel}): 0 个问题");
+            SetStatus("EntWatch 校验通过", StatusKind.Success);
+            ThemedDialog.Show(this, $"校验完成（{scopeLabel}），未发现 CI 格式或实体错误！", "校验通过", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var p0 = issues.Count(i => i.Severity == "P0");
+        var p1 = issues.Count(i => i.Severity == "P1");
+        var p2 = issues.Count(i => i.Severity == "P2");
+
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"校验范围: {scopeLabel}");
+        sb.AppendLine($"共发现 {issues.Count} 处问题（P0 严重/CI 拦截: {p0} · P1 实体/阵营: {p1} · P2 提醒: {p2}）：");
+        sb.AppendLine();
+        foreach (var iss in issues.Take(16))
+        {
+            sb.AppendLine($"[{iss.Severity}][{iss.Code}] {iss.Subject}");
+            sb.AppendLine($"  {iss.Detail}");
+        }
+        if (issues.Count > 16)
+        {
+            sb.AppendLine($"... 其余 {issues.Count - 16} 条已写入下方运行日志。");
+        }
+
+        AppendLog($"--- EntWatch 校验报告 ({scopeLabel}): P0={p0}, P1={p1}, P2={p2} ---");
+        foreach (var iss in issues)
+        {
+            AppendLog($"  [{iss.Severity}][{iss.Code}] {iss.Subject} -> {iss.Detail}");
+        }
+
+        EntWatchHintText.Text = $"⚠ 校验发现 {issues.Count} 处问题（P0={p0}, P1={p1}, P2={p2}）";
+        SetStatus($"发现 {issues.Count} 处神器问题", p0 > 0 ? StatusKind.Error : StatusKind.Warning);
+        ThemedDialog.Show(this, sb.ToString().TrimEnd(), "EntWatch v28 校验报告", MessageBoxButton.OK, p0 > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+    }
+
+    private void ImportEntWatchJsonc_Click(object sender, RoutedEventArgs e)
+    {
+        if (isBusy) return;
+        var dlg = new OpenFileDialog
+        {
+            Title = "导入 EntWatch 配置文件 (*.jsonc)",
+            Filter = "JSONC 文件 (*.jsonc;*.json)|*.jsonc;*.json|所有文件 (*.*)|*.*",
+        };
+        if (dlg.ShowDialog(this) != true) return;
+
+        try
+        {
+            var rawBytes = File.ReadAllBytes(dlg.FileName);
+            var rawText = System.Text.Encoding.UTF8.GetString(rawBytes);
+            var (header, parsed) = EntWatchExtractor.ParseJsonc(rawText);
+            activeEntWatchHeader = header;
+            LoadEntWatchToUi(parsed);
+
+            var issues = EntWatchExtractor.ValidateJsonc(rawText, rawBytes);
+            var p0 = issues.Count(i => i.Severity == "P0");
+            EntWatchHintText.Text = $"已导入 {Path.GetFileName(dlg.FileName)}（{parsed.Count} 把神器，原文件 P0 问题={p0}）";
+            AppendLog($"√ 导入 EntWatch 配置: {dlg.FileName} ({parsed.Count} 把神器)");
+            SetStatus("已导入神器配置", StatusKind.Success);
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"× 导入 EntWatch 失败: {ex.Message}");
+            ThemedDialog.Show(this, $"导入失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private async void WriteEntWatchOnly_Click(object sender, RoutedEventArgs e)
+    {
+        if (isBusy) return;
+        CommitEntWatchGrids();
+        UpdateEntWatchPreview();
+
+        var snapshot = entWatchItems.ToList();
+        var jsonc = EntWatchExtractor.BuildJsonc(snapshot, activeEntWatchHeader);
+        var p0Issues = EntWatchExtractor.ValidateJsonc(jsonc).Where(i => i.Severity == "P0").ToList();
+        if (p0Issues.Count > 0)
+        {
+            var ans = ThemedDialog.Show(
+                this,
+                $"当前配置存在 {p0Issues.Count} 项 P0 CI/运行期错误，例如：\n• {p0Issues[0].Subject}: {p0Issues[0].Detail}\n\n确定仍要继续保存吗？",
+                "存在 CI 校验错误",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (ans != MessageBoxResult.Yes) return;
+        }
+
+        var map = MapNameBox.Text.Trim().ToLowerInvariant();
+        var repo = RepoPathBox.Text.Trim();
+
+        if (!string.IsNullOrWhiteSpace(map) && RepoWriter.IsValid(repo) && RepoWriter.HasEntWatchDirectory(repo))
+        {
+            pendingAutoSaves.Remove(AutoSaveKind.EntWatch);
+            SetBusy(true, "正在写入 entWatches...");
+            try
+            {
+                await Task.Run(() => RepoWriter.WriteEntWatch(
+                    repo,
+                    map,
+                    snapshot,
+                    activeEntWatchHeader,
+                    msg => Dispatcher.InvokeAsync(() => AppendLog(msg))));
+
+                hasExistingEntWatch = true;
+                UpdateEntWatchPreview();
+                SetStatus($"已更新 entWatches/{map}.jsonc", StatusKind.Success);
+            }
+            catch (Exception ex)
+            {
+                AppendLog($"× 写入 entWatches 失败: {ex.Message}");
+                SetStatus("写入失败", StatusKind.Error);
+                ThemedDialog.Show(this, $"写入 entWatches 失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                SetBusy(false);
+            }
+
+            return;
+        }
+
+        var dialog = new SaveFileDialog
+        {
+            Title = "保存 EntWatch v28 配置文件",
+            Filter = "JSONC 文件 (*.jsonc)|*.jsonc|所有文件 (*.*)|*.*",
+            FileName = string.IsNullOrWhiteSpace(map) ? "entwatch.jsonc" : map + ".jsonc",
+        };
+
+        if (dialog.ShowDialog(this) == true)
+        {
+            await File.WriteAllTextAsync(dialog.FileName, jsonc.Replace("\r\n", "\n"), new System.Text.UTF8Encoding(false));
+            AppendLog($"√ 已保存 EntWatch v28 配置到 {dialog.FileName}");
+            SetStatus("EntWatch 已保存", StatusKind.Success);
         }
     }
 
@@ -3699,6 +4248,7 @@ public partial class MainWindow : Window
         UpdateRewardsPreview();
         UpdateMapCfgPreview();
         UpdateBossesPreview();
+        UpdateEntWatchPreview();
         UpdateMapsEntryPreview();
     }
 

@@ -27,16 +27,22 @@ internal sealed class ExistingMapConfigs
     public string? BossesHeader { get; init; }
     public BossConfigData? BossesData { get; init; }
 
+    public string? EntWatchPath { get; init; }
+    public string? EntWatchHeader { get; init; }
+    public List<EntWatchItemRow>? EntWatchItems { get; init; }
+
     public MapsEntryDefaults? MapsEntry { get; init; }
     public long[]? Authors { get; init; }
     public bool HasBosses => BossesPath is not null;
+    public bool HasEntWatch => EntWatchPath is not null;
 
     public bool HasAny => CfgText is not null
                           || RewardStages is not null
                           || TranslationsRoot is not null
                           || MapsEntry is not null
                           || Authors is not null
-                          || HasBosses;
+                          || HasBosses
+                          || HasEntWatch;
 }
 
 internal static class RepoReader
@@ -60,6 +66,7 @@ internal static class RepoReader
         var rewardPath = Path.Combine(repo!, "sharp", "configs", "rewards", map + ".jsonc");
         var translationPath = Path.Combine(repo!, "sharp", "configs", "translations", map + ".jsonc");
         var bossPath = Path.Combine(repo!, "sharp", "configs", "bosses", map + ".jsonc");
+        var entWatchPath = Path.Combine(repo!, "sharp", "configs", "entWatches", map + ".jsonc");
         var mapsPath = Path.Combine(repo!, "sharp", "configs", "maps.json");
         var mappersPath = Path.Combine(repo!, "sharp", "configs", "mappers.json");
 
@@ -263,6 +270,23 @@ internal static class RepoReader
             }
         }
 
+        string? entWatchHeader = null;
+        List<EntWatchItemRow>? entWatchItems = null;
+        if (File.Exists(entWatchPath))
+        {
+            try
+            {
+                var raw = File.ReadAllText(entWatchPath);
+                var (eh, eitems) = EntWatchExtractor.ParseJsonc(raw);
+                entWatchHeader = eh;
+                entWatchItems = eitems;
+            }
+            catch
+            {
+                entWatchItems = null;
+            }
+        }
+
         return new ExistingMapConfigs
         {
             CfgPath = File.Exists(cfgPath) ? cfgPath : null,
@@ -277,6 +301,9 @@ internal static class RepoReader
             BossesPath = File.Exists(bossPath) ? bossPath : null,
             BossesHeader = bossesHeader,
             BossesData = bossesData,
+            EntWatchPath = File.Exists(entWatchPath) ? entWatchPath : null,
+            EntWatchHeader = entWatchHeader,
+            EntWatchItems = entWatchItems,
             MapsEntry = mapsEntry,
             Authors = authors,
         };
