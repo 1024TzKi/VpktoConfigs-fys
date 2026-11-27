@@ -66,7 +66,19 @@ internal static class CliRunner
             DryRun = options.DryRun,
             NoBackup = options.NoBackup,
             Quiet = options.Quiet,
+            BossesOnly = options.BossesOnly,
         };
+
+        if (resolvedOptions.BossesOnly)
+        {
+            if (!isVpk)
+            {
+                Console.Error.WriteLine("--bosses 仅支持 VPK 或地图文件夹输入。");
+                return 1;
+            }
+
+            return RunBossesVpk(resolvedOptions);
+        }
 
         return isVpk
             ? await RunVpkAsync(resolvedOptions)
@@ -261,6 +273,57 @@ internal static class CliRunner
         return summary.Failed == 0 ? 0 : 2;
     }
 
+    private static int RunBossesVpk(Options options)
+    {
+        BossExtractionResult res;
+        try
+        {
+            res = BossExtractor.ExtractFromVpk(options.Input, options.MapName, Console.WriteLine);
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine("解析 VPK Boss 实体失败：" + e.Message);
+            return 1;
+        }
+
+        var map = options.MapName ?? res.MapName;
+        var jsonc = RepoWriter.BuildBosses(res.Config);
+        var backupCnt = res.Config.Counters.Count(c => !string.IsNullOrWhiteSpace(c.Backup));
+        var massCnt = res.Config.Counters.Count(c => string.IsNullOrWhiteSpace(c.Backup) && !string.IsNullOrWhiteSpace(c.Mass));
+        Console.WriteLine($"地图: {map}（实体 {res.EntityCount}）| Counters={res.Config.Counters.Count} (backup={backupCnt}, mass={massCnt}) | Breakables={res.Config.Breakables.Count} | Monsters={res.Config.Monsters.Count} | Proxy={res.Config.Proxy}");
+        if (res.HasPointScript && res.Config.Counters.Count == 0)
+        {
+            Console.WriteLine("提示: 检测到地图含 point_script/logic_script 且无常规 Counter，可能需要手动启用 Proxy: true。");
+        }
+
+        if (options.DryRun)
+        {
+            Console.WriteLine("(dry run) 未写入文件。");
+            return 0;
+        }
+
+        string outPath;
+        if (options.Output is not null)
+        {
+            outPath = Directory.Exists(options.Output)
+                ? Path.Combine(options.Output, map + ".jsonc")
+                : options.Output;
+        }
+        else
+        {
+            var settings = AppSettings.Load();
+            var repo = ResolveRepo(options, settings);
+            outPath = repo is not null
+                ? Path.Combine(repo, "sharp", "configs", "bosses", map + ".jsonc")
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), map + ".jsonc");
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outPath))!);
+        File.WriteAllText(outPath, jsonc.Replace("\r\n", "\n"), new System.Text.UTF8Encoding(false));
+        Console.WriteLine($"已生成 Boss 配置: {outPath}");
+        return 0;
+    }
+
     private static string? ResolveRepo(Options options, AppSettings settings)
     {
         if (options.Repo is not null)
@@ -303,12 +366,13 @@ internal static class CliRunner
     private static void Usage()
     {
         Console.WriteLine("""
-            VpkToConfigs v2.0 (GUI + CLI)
+            VpkToConfigs v2.1 (GUI + CLI)
             直接双击运行启动图形界面；或传入命令行参数进入 CLI 模式：
 
             Usage: VpkToConfigs.exe <file.jsonc | xxx_dir.vpk | folder> [output] [options]
 
               --cli               强制使用命令行模式
+              --bosses            从 VPK 智能提取 Boss 配置并输出 bosses/<map>.jsonc（支持 --dry）
               --provider <name>   auto (default) | bing | youdao | baidu | tencent | mymemory | openai
               --appid <id>        baidu appid (env BAIDU_APPID)
               --secret <key>      baidu secret key (env BAIDU_SECRET)

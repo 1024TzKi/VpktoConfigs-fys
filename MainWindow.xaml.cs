@@ -47,6 +47,7 @@ public partial class MainWindow : Window
     private string? activeCfgBaseTemplate;
     private string? activeRewardsHeader;
     private string? activeBossesHeader;
+    private IReadOnlyDictionary<string, string>? lastExtractedBossHammerIds;
     private bool hasExistingCfg;
     private bool hasExistingRewards;
     private bool hasExistingBosses;
@@ -1617,6 +1618,322 @@ public partial class MainWindow : Window
         }
     }
 
+    private string? ResolveVpkForBossOperation()
+    {
+        if (loadedIsVpk && !string.IsNullOrWhiteSpace(loadedPath) && File.Exists(loadedPath))
+        {
+            return loadedPath;
+        }
+
+        var dlg = new OpenFileDialog
+        {
+            Title = "选择要提取/校验 Boss 的 VPK 文件 (*_dir.vpk)",
+            Filter = "Valve VPK 文件 (*.vpk)|*.vpk|所有文件 (*.*)|*.*",
+        };
+        if (dlg.ShowDialog(this) == true)
+        {
+            var (resolved, warning, isVpk) = MapExtractor.ResolveInputPath(dlg.FileName);
+            if (!string.IsNullOrWhiteSpace(warning)) AppendLog(warning);
+            if (isVpk && resolved is not null) return resolved;
+        }
+
+        return null;
+    }
+
+    private async void ExtractBossesFromVpk_Click(object sender, RoutedEventArgs e)
+    {
+        if (isBusy) return;
+
+        var vpkPath = ResolveVpkForBossOperation();
+        if (vpkPath is null)
+        {
+            ThemedDialog.Show(this, "请先拖入或选择一个 CS2 地图 VPK 文件。", "未加载 VPK", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        CommitBossGrids();
+        var mapHint = MapNameBox.Text.Trim();
+        SetBusy(true, "正在从 VPK 智能提取 Boss...");
+        MainProgress.IsIndeterminate = true;
+        ProgressText.Text = $"正在分析 {Path.GetFileName(vpkPath)} 的 Boss 实体链路...";
+
+        try
+        {
+            var res = await Task.Run(() => BossExtractor.ExtractFromVpk(
+                vpkPath,
+                string.IsNullOrWhiteSpace(mapHint) ? null : mapHint,
+                msg => Dispatcher.InvokeAsync(() => AppendLog(msg))));
+
+            lastExtractedBossHammerIds = res.EntityHammerIds;
+
+            var extracted = res.Config;
+            var bCount = extracted.Counters.Count(c => !string.IsNullOrWhiteSpace(c.Backup));
+            var mCount = extracted.Counters.Count(c => string.IsNullOrWhiteSpace(c.Backup) && !string.IsNullOrWhiteSpace(c.Mass));
+            var sCount = extracted.Counters.Count - bCount - mCount;
+
+            if (!extracted.HasAnyContent)
+            {
+                var emptyMsg = res.HasPointScript
+                    ? $"已扫描 {res.EntityCount} 个实体，未检测到常规 Boss 实体。\n\n检测到该地图包含 point_script / logic_script 脚本，可能是脚本控制血量的地图，可按需手动勾选「Proxy 代理模式」。"
+                    : $"已扫描 {res.EntityCount} 个实体，未在地图 {res.MapName} 中检测到 Boss Counter / Breakable / Monster。";
+                BossExtractHintText.Text = res.HasPointScript
+                    ? "提示：地图含 point_script/logic_script 且无常规 Counter，请确认是否需要勾选 Proxy"
+                    : $"已完成扫描（{res.EntityCount} 个实体），未检出常规 Boss";
+                AppendLog($"Boss 提取完成 ({res.MapName}): 0 条结果" + (res.HasPointScript ? "（含 point_script）" : string.Empty));
+                SetStatus("未检出常规 Boss", StatusKind.Warning);
+                ThemedDialog.Show(this, emptyMsg, "智能提取结果", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            // Preserve existing Chinese display names on matched iterator / target / identity
+            var existingCounterDisplay = bossCounters
+                .Where(x => !string.IsNullOrWhiteSpace(x.Iterator) && !string.IsNullOrWhiteSpace(x.Display) && !string.Equals(x.Display, x.Iterator, StringComparison.OrdinalIgnoreCase))
+                .GroupBy(x => x.Iterator.Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First().Display.Trim(), StringComparer.OrdinalIgnoreCase);
+
+            var existingBreakableDisplay = bossBreakables
+                .Where(x => !string.IsNullOrWhiteSpace(x.Target) && !string.IsNullOrWhiteSpace(x.Display) && !string.Equals(x.Display, x.Target, StringComparison.OrdinalIgnoreCase))
+                .GroupBy(x => x.Target.Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First().Display.Trim(), StringComparer.OrdinalIgnoreCase);
+
+            var existingMonsterDisplay = bossMonsters
+                .Where(x => !string.IsNullOrWhiteSpace(x.Identity) && !string.IsNullOrWhiteSpace(x.Display))
+                .GroupBy(x => x.Identity.Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First().Display.Trim(), StringComparer.OrdinalIgnoreCase);
+
+            foreach (var c in extracted.Counters)
+            {
+                if (existingCounterDisplay.TryGetValue(c.Iterator, out var oldDisp)) c.Display = oldDisp;
+            }
+            foreach (var b in extracted.Breakables)
+            {
+                if (existingBreakableDisplay.TryGetValue(b.Target, out var oldDisp)) b.Display = oldDisp;
+            }
+            foreach (var m in extracted.Monsters)
+            {
+                if (existingMonsterDisplay.TryGetValue(m.Identity, out var oldDisp)) m.Display = oldDisp;
+            }
+
+            var hasExistingRows = bossCounters.Count > 0 || bossBreakables.Count > 0 || bossMonsters.Count > 0 || BossProxyCheck.IsChecked == true;
+            if (hasExistingRows)
+            {
+                var confirm = ThemedDialog.Show(
+                    this,
+                    $"已从 {res.MapName}（{res.EntityCount} 个实体）提取出：\n" +
+                    $"• Counters: {extracted.Counters.Count}（backup: {bCount} / mass: {mCount} / 单血条: {sCount}）\n" +
+                    $"• Breakables: {extracted.Breakables.Count}\n" +
+                    $"• Monsters: {extracted.Monsters.Count}\n\n" +
+                    "是否用提取结果替换当前 Boss 配置列表？\n（已匹配条目的自定义中文 display 名称会自动保留）",
+                    "覆盖当前 Boss 配置？",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+                if (confirm != MessageBoxResult.Yes)
+                {
+                    SetStatus("已取消覆盖", StatusKind.Warning);
+                    return;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(MapNameBox.Text))
+            {
+                suppressSync = true;
+                try { MapNameBox.Text = res.MapName; }
+                finally { suppressSync = false; }
+            }
+
+            LoadBossConfigToUi(extracted);
+            bossesEdited = true;
+            UpdateBossesPreview();
+            ScheduleAutoSave(AutoSaveKind.Bosses);
+
+            if (extracted.Counters.Count > 0) BossSubTabs.SelectedIndex = 0;
+            else if (extracted.Breakables.Count > 0) BossSubTabs.SelectedIndex = 1;
+            else if (extracted.Monsters.Count > 0) BossSubTabs.SelectedIndex = 2;
+
+            var summary = $"已提取 {res.MapName}: Counters={extracted.Counters.Count} ({bCount} backup / {mCount} mass / {sCount} 单血), Breakables={extracted.Breakables.Count}, Monsters={extracted.Monsters.Count}";
+            if (res.HasPointScript) summary += " · 地图含 point_script";
+            BossExtractHintText.Text = summary;
+            AppendLog("⚡ " + summary);
+            ProgressText.Text = summary;
+            SetStatus("Boss 提取完成", StatusKind.Success);
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"× 智能提取 Boss 失败: {ex.Message}");
+            SetStatus("Boss 提取失败", StatusKind.Error);
+            ThemedDialog.Show(this, $"提取 Boss 失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            MainProgress.IsIndeterminate = false;
+            SetBusy(false);
+        }
+    }
+
+    private async void AuditBossesAgainstVpk_Click(object sender, RoutedEventArgs e)
+    {
+        if (isBusy) return;
+
+        CommitBossGrids();
+        var data = BuildBossConfigData();
+        if (!data.HasAnyContent)
+        {
+            ThemedDialog.Show(this, "当前 Boss 配置为空，请先加载已有配置或点击「⚡ 智能提取 Boss」。", "无需校验", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var vpkPath = ResolveVpkForBossOperation();
+        if (vpkPath is null) return;
+
+        var mapHint = MapNameBox.Text.Trim();
+        SetBusy(true, "正在对照 VPK 校验 Boss 配置...");
+        MainProgress.IsIndeterminate = true;
+
+        try
+        {
+            var audit = await Task.Run(() => BossExtractor.AuditConfigAgainstVpk(
+                data,
+                vpkPath,
+                string.IsNullOrWhiteSpace(mapHint) ? null : mapHint,
+                msg => Dispatcher.InvokeAsync(() => AppendLog(msg))));
+
+            if (audit.Issues.Count == 0)
+            {
+                BossExtractHintText.Text = $"✔ 校验通过：{audit.MapName}（{audit.EntityCount} 个实体），未发现实体缺失或方向错误";
+                AppendLog($"✔ Boss 配置校验通过 ({audit.MapName}): 0 个问题");
+                SetStatus("Boss 校验通过", StatusKind.Success);
+                ThemedDialog.Show(this, $"对照 {audit.MapName}（{audit.EntityCount} 个实体）校验完成，未发现配置错误！", "校验通过", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            var p0 = audit.Issues.Count(i => i.Severity == "P0");
+            var p1 = audit.Issues.Count(i => i.Severity == "P1");
+            var p2 = audit.Issues.Count(i => i.Severity == "P2");
+
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine($"共发现 {audit.Issues.Count} 处问题（P0 严重: {p0} · P1 逻辑: {p1} · P2 建议: {p2}）：");
+            sb.AppendLine();
+            foreach (var issue in audit.Issues.Take(15))
+            {
+                sb.AppendLine($"[{issue.Severity}] {issue.Subject}");
+                sb.AppendLine($"  问题: {issue.Problem}");
+                sb.AppendLine($"  建议: {issue.Suggestion}");
+            }
+            if (audit.Issues.Count > 15)
+            {
+                sb.AppendLine($"... 其余 {audit.Issues.Count - 15} 条已输出到下方运行日志。");
+            }
+
+            AppendLog($"--- Boss 校验报告 ({audit.MapName}): P0={p0}, P1={p1}, P2={p2} ---");
+            foreach (var issue in audit.Issues)
+            {
+                AppendLog($"  [{issue.Severity}] {issue.Subject} -> {issue.Problem} | {issue.Suggestion}");
+            }
+
+            BossExtractHintText.Text = $"⚠ 校验发现 {audit.Issues.Count} 处问题（P0={p0}, P1={p1}, P2={p2}）";
+            SetStatus($"发现 {audit.Issues.Count} 处 Boss 问题", p0 > 0 ? StatusKind.Error : StatusKind.Warning);
+
+            ThemedDialog.Show(
+                this,
+                sb.ToString().TrimEnd(),
+                $"Boss 配置校验报告 ({audit.MapName})",
+                MessageBoxButton.OK,
+                p0 > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"× Boss 校验失败: {ex.Message}");
+            SetStatus("校验失败", StatusKind.Error);
+            ThemedDialog.Show(this, $"Boss 校验失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            MainProgress.IsIndeterminate = false;
+            SetBusy(false);
+        }
+    }
+
+    private async void ConvertBossRowToMonster_Click(object sender, RoutedEventArgs e)
+    {
+        if (isBusy) return;
+        CommitBossGrids();
+
+        string? entityName = null;
+        string? display = null;
+        string? knownHid = null;
+        BossCounterRow? srcCounter = null;
+        BossBreakableRow? srcBreakable = null;
+
+        if (BossSubTabs.SelectedIndex == 0 && BossCountersGrid.SelectedItem is BossCounterRow c)
+        {
+            srcCounter = c;
+            entityName = c.Iterator.Trim();
+            display = string.IsNullOrWhiteSpace(c.Display) ? entityName : c.Display.Trim();
+            knownHid = c.HammerId;
+        }
+        else if (BossSubTabs.SelectedIndex == 1 && BossBreakablesGrid.SelectedItem is BossBreakableRow b)
+        {
+            srcBreakable = b;
+            entityName = b.Target.Trim();
+            display = string.IsNullOrWhiteSpace(b.Display) ? entityName : b.Display.Trim();
+            knownHid = b.HammerId;
+        }
+        else
+        {
+            ThemedDialog.Show(this, "请先在 Counters 或 Breakables 列表中选中要转换的一行。", "未选中行", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(knownHid) && !string.IsNullOrWhiteSpace(entityName))
+        {
+            if (lastExtractedBossHammerIds is not null && lastExtractedBossHammerIds.TryGetValue(entityName, out var cachedHid))
+            {
+                knownHid = cachedHid;
+            }
+            else if (loadedIsVpk && !string.IsNullOrWhiteSpace(loadedPath) && File.Exists(loadedPath))
+            {
+                var vpk = loadedPath;
+                var mapHint = MapNameBox.Text.Trim();
+                SetBusy(true, "正在查询 HammerUniqueId...");
+                try
+                {
+                    knownHid = await Task.Run(() => BossExtractor.LookupHammerId(vpk, entityName, string.IsNullOrWhiteSpace(mapHint) ? null : mapHint));
+                }
+                finally
+                {
+                    SetBusy(false);
+                }
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(knownHid))
+        {
+            ThemedDialog.Show(this, $"未能从当前 VPK 中找到实体 '{entityName}' 的 HammerUniqueId。\n请确保已加载对应地图的 VPK，或在 Monsters 页手动填写 identity。", "未找到 HammerID", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        if (srcCounter is not null)
+        {
+            srcCounter.PropertyChanged -= BossRow_PropertyChanged;
+            bossCounters.Remove(srcCounter);
+        }
+        else if (srcBreakable is not null)
+        {
+            srcBreakable.PropertyChanged -= BossRow_PropertyChanged;
+            bossBreakables.Remove(srcBreakable);
+        }
+
+        var monster = new BossMonsterRow { Identity = knownHid, Display = display ?? entityName ?? knownHid };
+        monster.PropertyChanged += BossRow_PropertyChanged;
+        bossMonsters.Add(monster);
+        BossSubTabs.SelectedIndex = 2;
+        BossMonstersGrid.SelectedItem = monster;
+        bossesEdited = true;
+        UpdateBossesPreview();
+        ScheduleAutoSave(AutoSaveKind.Bosses);
+        SetStatus($"已将 {entityName} 转为 Monster (HammerID={knownHid})", StatusKind.Success);
+    }
+
     private void UpdateBossesPreview()
     {
         if (BossesPreviewBox is null)
@@ -2648,6 +2965,7 @@ public partial class MainWindow : Window
         {
             rows.Clear();
             loadedJsonRoot = null;
+            lastExtractedBossHammerIds = null;
             loadedPath = resolved;
             loadedIsVpk = isVpk;
 

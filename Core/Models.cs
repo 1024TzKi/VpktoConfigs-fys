@@ -183,6 +183,8 @@ internal sealed class BossCounterRow : INotifyPropertyChanged
     public string Stages { get => stages; set => SetField(ref stages, value ?? string.Empty); }
     public bool Increase { get => increase; set => SetField(ref increase, value); }
     public bool Reverse { get => reverse; set => SetField(ref reverse, value); }
+    /// <summary>Optional HammerUniqueId captured from VPK extraction (not serialized into Counters JSON).</summary>
+    public string HammerId { get; set; } = string.Empty;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -209,6 +211,8 @@ internal sealed class BossBreakableRow : INotifyPropertyChanged
     public string Hitbox { get => hitbox; set => SetField(ref hitbox, value ?? string.Empty); }
     public string Count { get => count; set => SetField(ref count, value ?? string.Empty); }
     public string Stages { get => stages; set => SetField(ref stages, value ?? string.Empty); }
+    /// <summary>Optional HammerUniqueId captured from VPK extraction (not serialized into Breakables JSON).</summary>
+    public string HammerId { get; set; } = string.Empty;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -598,6 +602,7 @@ internal sealed class Options
     public bool DryRun { get; init; }
     public bool NoBackup { get; init; }
     public bool Quiet { get; init; }
+    public bool BossesOnly { get; init; }
 
     public static Options? Parse(string[] args)
     {
@@ -621,6 +626,7 @@ internal sealed class Options
         var dry = false;
         var noBackup = false;
         var quiet = false;
+        var bossesOnly = false;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -685,6 +691,9 @@ internal sealed class Options
                 case "--quiet":
                     quiet = true;
                     break;
+                case "--bosses":
+                    bossesOnly = true;
+                    break;
                 default:
                     positional.Add(args[i]);
                     break;
@@ -719,6 +728,7 @@ internal sealed class Options
             DryRun = dry,
             NoBackup = noBackup,
             Quiet = quiet,
+            BossesOnly = bossesOnly,
         };
     }
 }
