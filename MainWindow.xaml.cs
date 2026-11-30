@@ -65,6 +65,7 @@ public partial class MainWindow : Window
     private bool isAutoSaving;
 
     private CancellationTokenSource? activeCts;
+    private CancellationTokenSource? workshopAuthorCts;
     private bool isBusy;
     private bool suppressSync;
 
@@ -128,11 +129,12 @@ public partial class MainWindow : Window
         };
         Closing += (_, _) =>
         {
+            CancelWorkshopAuthorLookup();
             FlushPendingAutoSavesSync();
             SaveWindowBounds();
         };
 
-        AppendLog("VpkToConfigs v2.2.1 已就绪。拖入 *_dir.vpk、创意工坊文件夹 或 .jsonc 即可开始。");
+        AppendLog("VpkToConfigs v2.2.8 已就绪。拖入 *_dir.vpk、创意工坊文件夹 或 .jsonc 即可开始。");
 
         if (!string.IsNullOrWhiteSpace(initialPath))
         {
@@ -507,13 +509,7 @@ public partial class MainWindow : Window
 
     private void LoadConfigDefaultsToUi(MapsEntryDefaults maps, RewardDefaults rewards)
     {
-        MapsCooldownBox.Text = maps.Cooldown.ToString(CultureInfo.InvariantCulture);
-        MapsPriceBox.Text = maps.Price.ToString(CultureInfo.InvariantCulture);
-        MapsCertainTimesBox.Text = maps.CertainTimes;
-        MapsReqOnlineBox.Text = maps.RequiredOnline.ToString(CultureInfo.InvariantCulture);
-        MapsReqPlayersBox.Text = maps.RequiredPlayers.ToString(CultureInfo.InvariantCulture);
-        MapsNominationCheck.IsChecked = maps.Nomination;
-        MapsAdminCheck.IsChecked = maps.Admin;
+        LoadMapsEntryToUi(maps);
 
         var count = Math.Clamp(rewards.StageCount, 1, 50);
         suppressSync = true;
@@ -831,6 +827,7 @@ public partial class MainWindow : Window
 
     private void SyncExistingRepoConfigsIfNeeded(bool force = false, bool clearAuthorIfMissing = false)
     {
+        CancelWorkshopAuthorLookup();
         var repo = RepoPathBox?.Text?.Trim();
         var map = MapNameBox?.Text?.Trim();
 
@@ -886,14 +883,14 @@ public partial class MainWindow : Window
         {
             activeCfgBaseTemplate = existing.CfgText;
             hasExistingCfg = true;
-            LoadMapCfgToUi(existing.CfgValues);
+            LoadMapCfgToUi(existing.CfgValues, useAsBaseline: true);
             loadedParts.Add("map-configs.cfg");
         }
         else
         {
             activeCfgBaseTemplate = null;
             hasExistingCfg = false;
-            LoadMapCfgToUi(settings.MapCfgDefaults);
+            LoadMapCfgToUi(settings.MapCfgDefaults, useAsBaseline: false);
         }
 
         // 2. rewards/<map>.jsonc
@@ -1076,12 +1073,23 @@ public partial class MainWindow : Window
 
     private void LoadMapsEntryToUi(MapsEntryDefaults maps)
     {
+        var prevSuppress = suppressSync;
         suppressSync = true;
         try
         {
             MapsCooldownBox.Text = maps.Cooldown.ToString(CultureInfo.InvariantCulture);
             MapsPriceBox.Text = maps.Price.ToString(CultureInfo.InvariantCulture);
-            MapsCertainTimesBox.Text = maps.CertainTimes;
+            if (maps.TryGetCertainTimesRange(out var startHour, out var endHour))
+            {
+                MapsCertainTimesStartBox.Text = startHour.ToString(CultureInfo.InvariantCulture);
+                MapsCertainTimesEndBox.Text = endHour.ToString(CultureInfo.InvariantCulture);
+            }
+            else
+            {
+                MapsCertainTimesStartBox.Text = string.Empty;
+                MapsCertainTimesEndBox.Text = string.Empty;
+            }
+
             MapsReqOnlineBox.Text = maps.RequiredOnline.ToString(CultureInfo.InvariantCulture);
             MapsReqPlayersBox.Text = maps.RequiredPlayers.ToString(CultureInfo.InvariantCulture);
             MapsNominationCheck.IsChecked = maps.Nomination;
@@ -1089,7 +1097,7 @@ public partial class MainWindow : Window
         }
         finally
         {
-            suppressSync = false;
+            suppressSync = prevSuppress;
         }
     }
 
@@ -1097,12 +1105,29 @@ public partial class MainWindow : Window
     {
         Cooldown = ParseInt(MapsCooldownBox.Text, 100),
         Price = ParseInt(MapsPriceBox.Text, 300),
-        CertainTimes = string.IsNullOrWhiteSpace(MapsCertainTimesBox.Text) ? "-1" : MapsCertainTimesBox.Text.Trim(),
-        RequiredOnline = ParseInt(MapsReqOnlineBox.Text, -1),
+        CertainTimes = MapsEntryDefaults.FormatCertainTimesRange(MapsCertainTimesStartBox.Text, MapsCertainTimesEndBox.Text),
+        RequiredOnline = ParseInt(MapsReqOnlineBox.Text, 600),
         RequiredPlayers = ParseInt(MapsReqPlayersBox.Text, -1),
         Nomination = MapsNominationCheck.IsChecked == true,
         Admin = MapsAdminCheck.IsChecked == true,
     };
+
+    private void ClearMapsCertainTimes_Click(object sender, RoutedEventArgs e)
+    {
+        suppressSync = true;
+        try
+        {
+            MapsCertainTimesStartBox.Text = string.Empty;
+            MapsCertainTimesEndBox.Text = string.Empty;
+        }
+        finally
+        {
+            suppressSync = false;
+        }
+
+        UpdateMapsEntryPreview();
+        ScheduleAutoSave(AutoSaveKind.MapsJson);
+    }
 
     private void MapsFieldChanged(object sender, RoutedEventArgs e)
     {
@@ -1124,12 +1149,18 @@ public partial class MainWindow : Window
         var effectiveMap = string.IsNullOrWhiteSpace(map) ? "ze_map_name" : map;
         var tag = hasExistingMaps ? "（仓库现有 — 修改将直接更新）" : "（新建默认）";
 
+        var current = ReadMapsEntryFromUi();
+        if (MapsCertainTimesSummaryText is not null)
+        {
+            MapsCertainTimesSummaryText.Text = current.DescribeCertainTimes();
+        }
+
         MapsEntryPreviewTitle.Text = $"maps.json 条目实时预览 {tag}";
         MapsSourceHintText.Text = hasExistingMaps
             ? $"已加载仓库 maps.json 中 {effectiveMap} 的现有配置，保存时直接更新原条目"
             : $"仓库 maps.json 中尚无 {effectiveMap}，保存时将按字母序插入";
 
-        MapsEntryPreviewBox.Text = "{\n" + RepoWriter.BuildMapsEntry(effectiveMap, ReadMapsEntryFromUi()) + "\n}\n";
+        MapsEntryPreviewBox.Text = "{\n" + RepoWriter.BuildMapsEntry(effectiveMap, current) + "\n}\n";
     }
 
     private void CopyMapsPreview_Click(object sender, RoutedEventArgs e)
@@ -1197,7 +1228,7 @@ public partial class MainWindow : Window
 
     // ------------------------------------------------------------------ Map Configs Tab Logic
 
-    private void LoadMapCfgToUi(IReadOnlyDictionary<string, string>? overrides)
+    private void LoadMapCfgToUi(IReadOnlyDictionary<string, string>? overrides, bool useAsBaseline = false)
     {
         suppressSync = true;
         try
@@ -1208,7 +1239,7 @@ public partial class MainWindow : Window
             }
 
             mapCfgItems.Clear();
-            foreach (var item in RepoWriter.LoadCfgItems(overrides))
+            foreach (var item in RepoWriter.LoadCfgItems(overrides, useAsBaseline))
             {
                 item.PropertyChanged += MapCfgItem_PropertyChanged;
                 mapCfgItems.Add(item);
@@ -1236,7 +1267,7 @@ public partial class MainWindow : Window
         var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in mapCfgItems)
         {
-            if (item.IsModified && !string.IsNullOrWhiteSpace(item.Value))
+            if (item.IsDifferentFromDefault && !string.IsNullOrWhiteSpace(item.Value))
             {
                 dict[item.Name] = item.Value;
             }
@@ -1276,10 +1307,11 @@ public partial class MainWindow : Window
 
         var overrides = BuildMapCfgOverrides();
         var applyValues = activeCfgBaseTemplate is not null ? BuildAllMapCfgValues() : overrides;
+        var modifiedCount = mapCfgItems.Count(x => x.IsModified);
         MapCfgPreviewBox.Text = RepoWriter.BuildCfg(effectiveMap, applyValues, activeCfgBaseTemplate);
         MapCfgStatsText.Text = hasExistingCfg
-            ? $"共 {mapCfgItems.Count} 项参数  |  已加载仓库现有文件（偏离默认 {overrides.Count} 项）"
-            : $"共 {mapCfgItems.Count} 项参数  |  已修改 {overrides.Count} 项";
+            ? $"共 {mapCfgItems.Count} 项参数  |  已加载仓库现有文件（相对现存值已修改 {modifiedCount} 项）"
+            : $"共 {mapCfgItems.Count} 项参数  |  已修改 {modifiedCount} 项";
     }
 
     private void MapCfgFilterChanged(object sender, EventArgs e)
@@ -1320,6 +1352,46 @@ public partial class MainWindow : Window
     private void MapCfgGrid_CellEditEnding(object sender, DataGridCellEditEndingEventArgs e)
     {
         Dispatcher.InvokeAsync(UpdateMapCfgPreview);
+    }
+
+    private void MapCfgValueBox_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        InlineCell_GotKeyboardFocus(sender, e);
+    }
+
+    private void InlineCell_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (sender is DependencyObject dep)
+        {
+            SelectOwningDataGridRow(dep);
+        }
+
+        if (sender is TextBox tb)
+        {
+            tb.SelectAll();
+        }
+    }
+
+    private void InlineCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is DependencyObject dep)
+        {
+            SelectOwningDataGridRow(dep);
+        }
+    }
+
+    private static void SelectOwningDataGridRow(DependencyObject dep)
+    {
+        var cur = dep;
+        while (cur is not null and not DataGridRow)
+        {
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+
+        if (cur is DataGridRow row && !row.IsSelected)
+        {
+            row.IsSelected = true;
+        }
     }
 
     private void ResetMapCfg_Click(object sender, RoutedEventArgs e)
@@ -2159,7 +2231,7 @@ public partial class MainWindow : Window
 
     private void EntWatchItem_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (suppressSync) return;
+        if (suppressSync || (e.PropertyName is not null && e.PropertyName.EndsWith("Text", StringComparison.Ordinal))) return;
         UpdateEntWatchAbilityHeader();
         UpdateEntWatchPreview();
         ScheduleAutoSave(AutoSaveKind.EntWatch);
@@ -2167,9 +2239,21 @@ public partial class MainWindow : Window
 
     private void EntWatchAbility_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (suppressSync) return;
+        if (suppressSync || (e.PropertyName is not null && e.PropertyName.EndsWith("Text", StringComparison.Ordinal))) return;
         UpdateEntWatchPreview();
         ScheduleAutoSave(AutoSaveKind.EntWatch);
+    }
+
+    private void EntWatchValueBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: EntWatchItemRow item })
+        {
+            item.NormalizeTexts();
+        }
+        else if (sender is FrameworkElement { DataContext: EntWatchAbilityRow ab })
+        {
+            ab.NormalizeTexts();
+        }
     }
 
     private void EntWatchGrid_CellEditEnding(object sender, DataGridCellEditEndingEventArgs e)
@@ -2272,7 +2356,7 @@ public partial class MainWindow : Window
             : "（生成到本地桌面 · 不加入仓库）";
 
         EntWatchPreviewTitle.Text = string.IsNullOrWhiteSpace(map)
-            ? "桌面/<map>.jsonc 实时预览 (v28 · 不写入仓库)"
+            ? "桌面/<map>.jsonc (v28 · 不写入仓库)"
             : $"桌面/{map}.jsonc {sourceTag}";
 
         var hmCnt = entWatchItems.Count(x => x.Team == 3);
@@ -2331,6 +2415,7 @@ public partial class MainWindow : Window
 
         CommitEntWatchGrids();
         var mapHint = MapNameBox.Text.Trim();
+        var includePrimary = EntWatchIncludePrimaryCheck.IsChecked == true;
         SetBusy(true, "正在从 VPK 智能提取神器...");
         MainProgress.IsIndeterminate = true;
         ProgressText.Text = $"正在分析 {Path.GetFileName(vpkPath)} 的武器、触发器与技能实体链...";
@@ -2340,14 +2425,16 @@ public partial class MainWindow : Window
             var res = await Task.Run(() => EntWatchExtractor.ExtractFromVpk(
                 vpkPath,
                 string.IsNullOrWhiteSpace(mapHint) ? null : mapHint,
-                msg => Dispatcher.InvokeAsync(() => AppendLog(msg))));
+                msg => Dispatcher.InvokeAsync(() => AppendLog(msg)),
+                includePrimary));
 
             if (res.Items.Count == 0)
             {
-                EntWatchHintText.Text = $"已扫描 {res.EntityCount} 个实体，未检出 weapon_* 神器";
-                AppendLog($"EntWatch 提取完成 ({res.MapName}): 0 把武器");
+                var skipHint = res.SkippedPrimaryCount > 0 ? $"（已跳过 {res.SkippedPrimaryCount} 把主武器，如需读取请勾选「读取主武器」）" : string.Empty;
+                EntWatchHintText.Text = $"已扫描 {res.EntityCount} 个实体，未检出神器{skipHint}";
+                AppendLog($"EntWatch 提取完成 ({res.MapName}): 0 把武器{skipHint}");
                 SetStatus("未检出神器", StatusKind.Warning);
-                ThemedDialog.Show(this, $"已扫描 {res.EntityCount} 个实体，未在地图 {res.MapName} 中找到可追踪武器实体。", "提取结果", MessageBoxButton.OK, MessageBoxImage.Information);
+                ThemedDialog.Show(this, $"已扫描 {res.EntityCount} 个实体，未在地图 {res.MapName} 中找到可追踪武器实体。{skipHint}", "提取结果", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -2401,6 +2488,7 @@ public partial class MainWindow : Window
                 : MapNameBox.Text.Trim().ToLowerInvariant();
             var p0 = res.ValidationIssues.Count(i => i.Severity == "P0");
             var summary = $"已提取 {res.MapName}: {res.Items.Count} 把神器 / {res.Items.Sum(x => x.Abilities.Count)} 条技能 · CI 错误={p0}";
+            if (res.SkippedPrimaryCount > 0) summary += $" · 已跳过 {res.SkippedPrimaryCount} 把主武器";
             if (p0 == 0)
             {
                 pendingAutoSaves.Remove(AutoSaveKind.EntWatch);
@@ -2444,6 +2532,7 @@ public partial class MainWindow : Window
         {
             var vpkPath = loadedPath!;
             var mapHint = MapNameBox.Text.Trim();
+            var includePrimary = EntWatchIncludePrimaryCheck.IsChecked == true;
             SetBusy(true, "正在执行 EntWatch CI + VPK 交叉校验...");
             MainProgress.IsIndeterminate = true;
             try
@@ -2452,7 +2541,8 @@ public partial class MainWindow : Window
                     snapshot,
                     vpkPath,
                     string.IsNullOrWhiteSpace(mapHint) ? null : mapHint,
-                    msg => Dispatcher.InvokeAsync(() => AppendLog(msg))));
+                    msg => Dispatcher.InvokeAsync(() => AppendLog(msg)),
+                    includePrimary));
                 issues = audit.Issues;
                 scopeLabel = $"{audit.MapName}（v28 CI + {audit.EntityCount} 个 VPK 实体）";
             }
@@ -2633,10 +2723,18 @@ public partial class MainWindow : Window
 
     private void RewardStageRow_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (!suppressSync)
+        if (!suppressSync && e.PropertyName is not null && !e.PropertyName.EndsWith("Text", StringComparison.Ordinal))
         {
             UpdateRewardsPreview();
             ScheduleAutoSave(AutoSaveKind.Rewards);
+        }
+    }
+
+    private void RewardValueBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: RewardStageRow row })
+        {
+            row.NormalizeTexts();
         }
     }
 
@@ -3146,17 +3244,10 @@ public partial class MainWindow : Window
 
     private void ResetConfigDefaults_Click(object sender, RoutedEventArgs e)
     {
-        var defaults = new MapsEntryDefaults();
-        MapsCooldownBox.Text = defaults.Cooldown.ToString(CultureInfo.InvariantCulture);
-        MapsPriceBox.Text = defaults.Price.ToString(CultureInfo.InvariantCulture);
-        MapsCertainTimesBox.Text = defaults.CertainTimes;
-        MapsReqOnlineBox.Text = defaults.RequiredOnline.ToString(CultureInfo.InvariantCulture);
-        MapsReqPlayersBox.Text = defaults.RequiredPlayers.ToString(CultureInfo.InvariantCulture);
-        MapsNominationCheck.IsChecked = defaults.Nomination;
-        MapsAdminCheck.IsChecked = defaults.Admin;
+        LoadMapsEntryToUi(new MapsEntryDefaults());
         UpdateMapsEntryPreview();
         ScheduleAutoSave(AutoSaveKind.MapsJson);
-        AppendLog("已恢复 maps.json 预定默认参数（已自动写入当前地图，点击「保存为默认」可持久化为全局默认）。");
+        AppendLog("已恢复 maps.json 预定默认参数（在线时长默认 600，时段不限 [-1]；点击「保存为默认」可持久化为全局默认）。");
     }
 
     // ------------------------------------------------------------------ Drag & Drop / Browse
@@ -3528,6 +3619,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        CancelWorkshopAuthorLookup();
         FlushPendingAutoSavesSync();
 
         SetBusy(true, isVpk ? "正在解析 VPK..." : "正在读取 JSONC...");
@@ -3715,6 +3807,16 @@ public partial class MainWindow : Window
                 ProgressText.Text = $"已提取 {rows.Count} 条文本";
                 SetStatus(existing.HasAny ? "VPK 已加载（同步仓库现有配置）" : "VPK 已加载", StatusKind.Success);
                 FillPrTemplateFromContext();
+
+                // Newly added map not yet in repo -> auto-query Steam Workshop author 64-bit ID(s)
+                if (!existing.HasAny)
+                {
+                    var workshopId = SteamWorkshopService.TryExtractWorkshopId(resolved);
+                    if (workshopId is not null)
+                    {
+                        _ = QueryWorkshopAuthorsAsync(resolved, extraction.PrimaryName, workshopId, manualTrigger: false);
+                    }
+                }
             }
             else
             {
@@ -4193,8 +4295,8 @@ public partial class MainWindow : Window
             var authorText = AuthorBox.Text.Trim();
             if (!string.IsNullOrWhiteSpace(authorText) && TextHelper.ParseAuthors(authorText) is null)
             {
-                ThemedDialog.Show(this, "作者 SteamID64 格式不正确：应为 17 位数字且以 7656 开头（多个用逗号分隔），或留空跳过。",
-                    "SteamID64 无效", MessageBoxButton.OK, MessageBoxImage.Warning);
+                ThemedDialog.Show(this, "作者64位id 格式不正确：应为 17 位数字且以 7656 开头（多个用逗号分隔），或留空跳过。",
+                    "作者64位id 无效", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return false;
             }
         }
@@ -4251,6 +4353,154 @@ public partial class MainWindow : Window
         if (validAuthors && e is not null && !suppressSync && IsLoaded)
         {
             ScheduleAutoSave(AutoSaveKind.MappersJson);
+        }
+    }
+
+    private void CancelWorkshopAuthorLookup()
+    {
+        var old = workshopAuthorCts;
+        workshopAuthorCts = null;
+        if (old is not null)
+        {
+            try { old.Cancel(); } catch { }
+            old.Dispose();
+        }
+
+        if (BtnQueryWorkshopAuthor is not null)
+        {
+            BtnQueryWorkshopAuthor.IsEnabled = true;
+        }
+    }
+
+    private async void QueryWorkshopAuthor_Click(object sender, RoutedEventArgs e)
+    {
+        if (!loadedIsVpk || string.IsNullOrWhiteSpace(loadedPath))
+        {
+            ThemedDialog.Show(this, "请先加载创意工坊地图的 VPK 文件或地图文件夹。", "未加载地图", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var workshopId = SteamWorkshopService.TryExtractWorkshopId(loadedPath);
+        if (workshopId is null)
+        {
+            ThemedDialog.Show(
+                this,
+                "未能从当前 VPK 路径或所在文件夹名称中识别出创意工坊数字 ID（例如 3839631167）。\n\n请加载位于创意工坊 ID 文件夹中的 VPK，或手动输入 17 位作者64位id。",
+                "未识别到创意工坊 ID",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        await QueryWorkshopAuthorsAsync(loadedPath, MapNameBox.Text.Trim(), workshopId, manualTrigger: true);
+    }
+
+    private async Task QueryWorkshopAuthorsAsync(string targetVpkPath, string targetMapName, string workshopId, bool manualTrigger)
+    {
+        CancelWorkshopAuthorLookup();
+
+        var cts = new CancellationTokenSource();
+        workshopAuthorCts = cts;
+        var token = cts.Token;
+
+        if (BtnQueryWorkshopAuthor is not null)
+        {
+            BtnQueryWorkshopAuthor.IsEnabled = false;
+        }
+
+        if (AuthorValidText is not null)
+        {
+            AuthorValidText.Text = "查询中...";
+            AuthorValidText.SetResourceReference(TextBlock.ForegroundProperty, "TextPreviewAction");
+        }
+
+        AppendLog($"正在查询创意工坊 ({workshopId}) 作者64位id ...");
+
+        try
+        {
+            var result = await SteamWorkshopService.FetchAuthorsAsync(workshopId, forceRefresh: manualTrigger, token);
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            // Discard stale result if user switched to another VPK or map
+            if (!string.Equals(loadedPath, targetVpkPath, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(MapNameBox.Text.Trim(), targetMapName, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            // Do not overwrite if user manually typed an ID while automatic lookup was running
+            if (!manualTrigger && !string.IsNullOrWhiteSpace(AuthorBox.Text))
+            {
+                UpdateAuthorIndicator();
+                return;
+            }
+
+            if (result.Authors.Length > 0)
+            {
+                var joined = string.Join(", ", result.Authors.Select(x => x.ToString(CultureInfo.InvariantCulture)));
+                suppressSync = true;
+                try
+                {
+                    AuthorBox.Text = joined;
+                }
+                finally
+                {
+                    suppressSync = false;
+                }
+
+                UpdateAuthorIndicator();
+                var action = manualTrigger ? "查询到" : "自动填入";
+                AppendLog($"√ 已从创意工坊 ({workshopId}) {action}作者64位id [{result.Source}]: {joined}");
+                SetStatus($"已获取作者64位id ({result.Authors.Length} 位)", StatusKind.Success);
+            }
+            else
+            {
+                UpdateAuthorIndicator();
+                var err = result.Error ?? "未找到有效的作者64位id";
+                AppendLog($"! 未能从创意工坊 ({workshopId}) 获取作者64位id: {err}");
+                if (manualTrigger)
+                {
+                    ThemedDialog.Show(
+                        this,
+                        $"未能从创意工坊 ({workshopId}) 查询到作者64位id：\n{err}\n\n请检查网络或代理设置后重试，或手动填写。",
+                        "查询失败",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelled due to switching maps or window closing
+        }
+        catch (Exception ex)
+        {
+            if (!token.IsCancellationRequested)
+            {
+                UpdateAuthorIndicator();
+                AppendLog($"× 查询创意工坊作者64位id异常: {ex.Message}");
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(workshopAuthorCts, cts))
+            {
+                workshopAuthorCts = null;
+                if (BtnQueryWorkshopAuthor is not null)
+                {
+                    BtnQueryWorkshopAuthor.IsEnabled = true;
+                }
+
+                if (AuthorValidText is not null && AuthorValidText.Text == "查询中...")
+                {
+                    UpdateAuthorIndicator();
+                }
+            }
+
+            cts.Dispose();
         }
     }
 

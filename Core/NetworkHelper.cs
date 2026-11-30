@@ -22,6 +22,7 @@ internal static class NetworkHelper
     private static ProxySettings currentProxy = new();
     private static HttpClient translatorHttp = CreateTranslatorClient(currentProxy);
     private static HttpClient githubHttp = CreateGitHubClient(currentProxy);
+    private static HttpClient steamHttp = CreateSteamClient(currentProxy);
 
     public static HttpClient TranslatorHttp
     {
@@ -31,6 +32,11 @@ internal static class NetworkHelper
     public static HttpClient GitHubHttp
     {
         get { lock (Gate) { return githubHttp; } }
+    }
+
+    public static HttpClient SteamHttp
+    {
+        get { lock (Gate) { return steamHttp; } }
     }
 
     public static ProxySettings CurrentProxy
@@ -46,6 +52,7 @@ internal static class NetworkHelper
             currentProxy = next;
             translatorHttp = CreateTranslatorClient(next);
             githubHttp = CreateGitHubClient(next);
+            steamHttp = CreateSteamClient(next);
         }
 
         // Reset Bing session so next request uses the updated proxy path cleanly
@@ -119,6 +126,17 @@ internal static class NetworkHelper
         client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("VpkToConfigs", "2.0"));
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         client.DefaultRequestHeaders.Add("X-GitHub-Api-Version", "2022-11-28");
+        return client;
+    }
+
+    private static HttpClient CreateSteamClient(ProxySettings proxy)
+    {
+        var client = new HttpClient(CreateHandler(proxy), disposeHandler: true)
+        {
+            Timeout = TimeSpan.FromSeconds(15),
+        };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) VpkToConfigs/2.2");
+        client.DefaultRequestHeaders.AcceptLanguage.ParseAdd("zh-CN,zh;q=0.9,en;q=0.8");
         return client;
     }
 

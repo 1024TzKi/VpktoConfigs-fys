@@ -8,6 +8,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace VpkToConfigs.Core;
 
@@ -36,17 +37,91 @@ internal sealed class MapExtraction
 
 internal sealed class MapsEntryDefaults
 {
+    private static readonly Regex CertainTimesRangeRegex = new(@"^\s*(-?\d+)\s*[-~～到至]\s*(-?\d+)\s*$", RegexOptions.Compiled);
+
     public bool Admin { get; set; }
     public string CertainTimes { get; set; } = "-1";
     public int Cooldown { get; set; } = 100;
     public bool Nomination { get; set; } = true;
     public int Price { get; set; } = 300;
-    public int RequiredOnline { get; set; } = -1;
+    public int RequiredOnline { get; set; } = 600;
     public int RequiredPlayers { get; set; } = -1;
+
+    public static int[] ExpandCertainTimesRange(int start, int end)
+    {
+        if (start < 0 || end < 0)
+        {
+            return [-1];
+        }
+
+        start = Math.Clamp(start, 0, 23);
+        end = Math.Clamp(end, 0, 23);
+
+        var list = new List<int>();
+        if (start <= end)
+        {
+            for (var h = start; h <= end; h++)
+            {
+                list.Add(h);
+            }
+        }
+        else
+        {
+            for (var h = start; h <= 23; h++)
+            {
+                list.Add(h);
+            }
+
+            for (var h = 0; h <= end; h++)
+            {
+                list.Add(h);
+            }
+        }
+
+        return [.. list];
+    }
+
+    public static string FormatCertainTimesRange(string? startText, string? endText)
+    {
+        var sRaw = startText?.Trim() ?? string.Empty;
+        var eRaw = endText?.Trim() ?? string.Empty;
+
+        var hasStart = int.TryParse(sRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var start);
+        var hasEnd = int.TryParse(eRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var end);
+
+        if ((!hasStart && !hasEnd) || (hasStart && start < 0) || (hasEnd && end < 0))
+        {
+            return "-1";
+        }
+
+        if (hasStart && hasEnd)
+        {
+            start = Math.Clamp(start, 0, 23);
+            end = Math.Clamp(end, 0, 23);
+            return $"{start}-{end}";
+        }
+
+        var single = Math.Clamp(hasStart ? start : end, 0, 23);
+        return $"{single}-{single}";
+    }
 
     public int[] ParseCertainTimes()
     {
-        var parts = CertainTimes.Split([',', '，', ';', ' '], StringSplitOptions.RemoveEmptyEntries);
+        if (string.IsNullOrWhiteSpace(CertainTimes))
+        {
+            return [-1];
+        }
+
+        var trimmed = CertainTimes.Trim();
+        var rangeMatch = CertainTimesRangeRegex.Match(trimmed);
+        if (rangeMatch.Success
+            && int.TryParse(rangeMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var start)
+            && int.TryParse(rangeMatch.Groups[2].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var end))
+        {
+            return ExpandCertainTimesRange(start, end);
+        }
+
+        var parts = trimmed.Split([',', '，', ';', ' '], StringSplitOptions.RemoveEmptyEntries);
         var list = new List<int>();
 
         foreach (var part in parts)
@@ -58,6 +133,41 @@ internal sealed class MapsEntryDefaults
         }
 
         return list.Count > 0 ? [.. list] : [-1];
+    }
+
+    public bool TryGetCertainTimesRange(out int start, out int end)
+    {
+        var arr = ParseCertainTimes();
+        if (arr.Length == 0 || arr.Any(x => x < 0))
+        {
+            start = -1;
+            end = -1;
+            return false;
+        }
+
+        start = Math.Clamp(arr[0], 0, 23);
+        end = Math.Clamp(arr[^1], 0, 23);
+        return true;
+    }
+
+    public string DescribeCertainTimes()
+    {
+        var arr = ParseCertainTimes();
+        if (arr.Length == 0 || arr.Any(x => x < 0))
+        {
+            return "全天不限 [-1]";
+        }
+
+        if (arr.Length == 1)
+        {
+            return $"仅 {arr[0]}点（共 1 小时）";
+        }
+
+        var first = arr[0];
+        var last = arr[^1];
+        return first <= last
+            ? $"{first}点 ~ {last}点（共 {arr.Length} 小时）"
+            : $"{first}点 ~ 次日{last}点（共 {arr.Length} 小时）";
     }
 
     public MapsEntryDefaults Clone() => new()
@@ -104,6 +214,13 @@ internal sealed class RewardStageRow : INotifyPropertyChanged
     private int econDamage = 24000;
     private double econIntern = 0.32;
 
+    private string rankPassesText = "8";
+    private string rankDamageText = "18000";
+    private string rankInternText = "0.4";
+    private string econPassesText = "4";
+    private string econDamageText = "24000";
+    private string econInternText = "0.32";
+
     public int Stage
     {
         get => stage;
@@ -113,37 +230,213 @@ internal sealed class RewardStageRow : INotifyPropertyChanged
     public int RankPasses
     {
         get => rankPasses;
-        set { if (rankPasses != value) { rankPasses = value; OnPropertyChanged(); } }
+        set
+        {
+            if (rankPasses != value)
+            {
+                rankPasses = value;
+                rankPassesText = value.ToString(CultureInfo.InvariantCulture);
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(RankPassesText));
+            }
+        }
+    }
+
+    public string RankPassesText
+    {
+        get => rankPassesText;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (string.Equals(rankPassesText, next, StringComparison.Ordinal)) return;
+            rankPassesText = next;
+            OnPropertyChanged();
+            if (int.TryParse(next.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && rankPasses != parsed)
+            {
+                rankPasses = parsed;
+                OnPropertyChanged(nameof(RankPasses));
+            }
+        }
     }
 
     public int RankDamage
     {
         get => rankDamage;
-        set { if (rankDamage != value) { rankDamage = value; OnPropertyChanged(); } }
+        set
+        {
+            if (rankDamage != value)
+            {
+                rankDamage = value;
+                rankDamageText = value.ToString(CultureInfo.InvariantCulture);
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(RankDamageText));
+            }
+        }
+    }
+
+    public string RankDamageText
+    {
+        get => rankDamageText;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (string.Equals(rankDamageText, next, StringComparison.Ordinal)) return;
+            rankDamageText = next;
+            OnPropertyChanged();
+            if (int.TryParse(next.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && rankDamage != parsed)
+            {
+                rankDamage = parsed;
+                OnPropertyChanged(nameof(RankDamage));
+            }
+        }
     }
 
     public double RankIntern
     {
         get => rankIntern;
-        set { if (Math.Abs(rankIntern - value) > 1e-9) { rankIntern = value; OnPropertyChanged(); } }
+        set
+        {
+            if (Math.Abs(rankIntern - value) > 1e-9)
+            {
+                rankIntern = value;
+                rankInternText = value.ToString(CultureInfo.InvariantCulture);
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(RankInternText));
+            }
+        }
+    }
+
+    public string RankInternText
+    {
+        get => rankInternText;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (string.Equals(rankInternText, next, StringComparison.Ordinal)) return;
+            rankInternText = next;
+            OnPropertyChanged();
+            if (double.TryParse(next.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+                && !double.IsNaN(parsed) && !double.IsInfinity(parsed)
+                && Math.Abs(rankIntern - parsed) > 1e-9)
+            {
+                rankIntern = parsed;
+                OnPropertyChanged(nameof(RankIntern));
+            }
+        }
     }
 
     public int EconPasses
     {
         get => econPasses;
-        set { if (econPasses != value) { econPasses = value; OnPropertyChanged(); } }
+        set
+        {
+            if (econPasses != value)
+            {
+                econPasses = value;
+                econPassesText = value.ToString(CultureInfo.InvariantCulture);
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(EconPassesText));
+            }
+        }
+    }
+
+    public string EconPassesText
+    {
+        get => econPassesText;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (string.Equals(econPassesText, next, StringComparison.Ordinal)) return;
+            econPassesText = next;
+            OnPropertyChanged();
+            if (int.TryParse(next.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && econPasses != parsed)
+            {
+                econPasses = parsed;
+                OnPropertyChanged(nameof(EconPasses));
+            }
+        }
     }
 
     public int EconDamage
     {
         get => econDamage;
-        set { if (econDamage != value) { econDamage = value; OnPropertyChanged(); } }
+        set
+        {
+            if (econDamage != value)
+            {
+                econDamage = value;
+                econDamageText = value.ToString(CultureInfo.InvariantCulture);
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(EconDamageText));
+            }
+        }
+    }
+
+    public string EconDamageText
+    {
+        get => econDamageText;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (string.Equals(econDamageText, next, StringComparison.Ordinal)) return;
+            econDamageText = next;
+            OnPropertyChanged();
+            if (int.TryParse(next.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && econDamage != parsed)
+            {
+                econDamage = parsed;
+                OnPropertyChanged(nameof(EconDamage));
+            }
+        }
     }
 
     public double EconIntern
     {
         get => econIntern;
-        set { if (Math.Abs(econIntern - value) > 1e-9) { econIntern = value; OnPropertyChanged(); } }
+        set
+        {
+            if (Math.Abs(econIntern - value) > 1e-9)
+            {
+                econIntern = value;
+                econInternText = value.ToString(CultureInfo.InvariantCulture);
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(EconInternText));
+            }
+        }
+    }
+
+    public string EconInternText
+    {
+        get => econInternText;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (string.Equals(econInternText, next, StringComparison.Ordinal)) return;
+            econInternText = next;
+            OnPropertyChanged();
+            if (double.TryParse(next.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+                && !double.IsNaN(parsed) && !double.IsInfinity(parsed)
+                && Math.Abs(econIntern - parsed) > 1e-9)
+            {
+                econIntern = parsed;
+                OnPropertyChanged(nameof(EconIntern));
+            }
+        }
+    }
+
+    public void NormalizeTexts()
+    {
+        var rp = rankPasses.ToString(CultureInfo.InvariantCulture);
+        if (!string.Equals(rankPassesText, rp, StringComparison.Ordinal)) { rankPassesText = rp; OnPropertyChanged(nameof(RankPassesText)); }
+        var rd = rankDamage.ToString(CultureInfo.InvariantCulture);
+        if (!string.Equals(rankDamageText, rd, StringComparison.Ordinal)) { rankDamageText = rd; OnPropertyChanged(nameof(RankDamageText)); }
+        var ri = rankIntern.ToString(CultureInfo.InvariantCulture);
+        if (!string.Equals(rankInternText, ri, StringComparison.Ordinal)) { rankInternText = ri; OnPropertyChanged(nameof(RankInternText)); }
+        var ep = econPasses.ToString(CultureInfo.InvariantCulture);
+        if (!string.Equals(econPassesText, ep, StringComparison.Ordinal)) { econPassesText = ep; OnPropertyChanged(nameof(EconPassesText)); }
+        var ed = econDamage.ToString(CultureInfo.InvariantCulture);
+        if (!string.Equals(econDamageText, ed, StringComparison.Ordinal)) { econDamageText = ed; OnPropertyChanged(nameof(EconDamageText)); }
+        var ei = econIntern.ToString(CultureInfo.InvariantCulture);
+        if (!string.Equals(econInternText, ei, StringComparison.Ordinal)) { econInternText = ei; OnPropertyChanged(nameof(EconInternText)); }
     }
 
     public static RewardStageRow FromDefaults(int stageNumber, RewardDefaults defaults) => new()
@@ -266,6 +559,7 @@ internal sealed class EntWatchAbilityRow : INotifyPropertyChanged
     private string measure = string.Empty;
     private string container = string.Empty;
     private int mode = 2;
+    private string modeText = "2";
     private string cooldown = string.Empty;
     private string maxUses = string.Empty;
     private bool message = true;
@@ -276,7 +570,49 @@ internal sealed class EntWatchAbilityRow : INotifyPropertyChanged
     public string HammerId { get => hammerId; set => SetField(ref hammerId, value ?? string.Empty); }
     public string Measure { get => measure; set => SetField(ref measure, value ?? string.Empty); }
     public string Container { get => container; set => SetField(ref container, value ?? string.Empty); }
-    public int Mode { get => mode; set => SetField(ref mode, value); }
+
+    public int Mode
+    {
+        get => mode;
+        set
+        {
+            if (mode != value)
+            {
+                mode = value;
+                modeText = value.ToString(CultureInfo.InvariantCulture);
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Mode)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ModeText)));
+            }
+        }
+    }
+
+    public string ModeText
+    {
+        get => modeText;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (string.Equals(modeText, next, StringComparison.Ordinal)) return;
+            modeText = next;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ModeText)));
+            if (int.TryParse(next.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && mode != parsed)
+            {
+                mode = parsed;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Mode)));
+            }
+        }
+    }
+
+    public void NormalizeTexts()
+    {
+        var mt = mode.ToString(CultureInfo.InvariantCulture);
+        if (!string.Equals(modeText, mt, StringComparison.Ordinal))
+        {
+            modeText = mt;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ModeText)));
+        }
+    }
+
     public string Cooldown { get => cooldown; set => SetField(ref cooldown, value ?? string.Empty); }
     public string MaxUses { get => maxUses; set => SetField(ref maxUses, value ?? string.Empty); }
     public bool Message { get => message; set => SetField(ref message, value); }
@@ -301,6 +637,9 @@ internal sealed class EntWatchItemRow : INotifyPropertyChanged
     private int team = 3;
     private int slot = 1;
     private int count = 1;
+    private string teamText = "3";
+    private string slotText = "1";
+    private string countText = "1";
     private bool ui = true;
     private bool disabled;
     private bool? prerequisite;
@@ -310,9 +649,118 @@ internal sealed class EntWatchItemRow : INotifyPropertyChanged
     public string Name { get => name; set => SetField(ref name, value ?? string.Empty); }
     public string ShortName { get => shortName; set => SetField(ref shortName, value ?? string.Empty); }
     public string WeaponId { get => weaponId; set => SetField(ref weaponId, value ?? string.Empty); }
-    public int Team { get => team; set => SetField(ref team, value); }
-    public int Slot { get => slot; set => SetField(ref slot, value); }
-    public int Count { get => count; set => SetField(ref count, Math.Clamp(value, 1, 32)); }
+
+    public int Team
+    {
+        get => team;
+        set
+        {
+            if (team != value)
+            {
+                team = value;
+                teamText = value.ToString(CultureInfo.InvariantCulture);
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Team)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TeamText)));
+            }
+        }
+    }
+
+    public string TeamText
+    {
+        get => teamText;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (string.Equals(teamText, next, StringComparison.Ordinal)) return;
+            teamText = next;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TeamText)));
+            if (int.TryParse(next.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && team != parsed)
+            {
+                team = parsed;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Team)));
+            }
+        }
+    }
+
+    public int Slot
+    {
+        get => slot;
+        set
+        {
+            if (slot != value)
+            {
+                slot = value;
+                slotText = value.ToString(CultureInfo.InvariantCulture);
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Slot)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SlotText)));
+            }
+        }
+    }
+
+    public string SlotText
+    {
+        get => slotText;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (string.Equals(slotText, next, StringComparison.Ordinal)) return;
+            slotText = next;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SlotText)));
+            if (int.TryParse(next.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && slot != parsed)
+            {
+                slot = parsed;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Slot)));
+            }
+        }
+    }
+
+    public int Count
+    {
+        get => count;
+        set
+        {
+            var clamped = Math.Clamp(value, 1, 32);
+            if (count != clamped)
+            {
+                count = clamped;
+                countText = clamped.ToString(CultureInfo.InvariantCulture);
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Count)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CountText)));
+            }
+        }
+    }
+
+    public string CountText
+    {
+        get => countText;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (string.Equals(countText, next, StringComparison.Ordinal)) return;
+            countText = next;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CountText)));
+            if (int.TryParse(next.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+            {
+                var clamped = Math.Clamp(parsed, 1, 32);
+                if (count != clamped)
+                {
+                    count = clamped;
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Count)));
+                }
+            }
+        }
+    }
+
+    public void NormalizeTexts()
+    {
+        var tt = team.ToString(CultureInfo.InvariantCulture);
+        if (!string.Equals(teamText, tt, StringComparison.Ordinal)) { teamText = tt; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TeamText))); }
+        var st = slot.ToString(CultureInfo.InvariantCulture);
+        if (!string.Equals(slotText, st, StringComparison.Ordinal)) { slotText = st; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SlotText))); }
+        var ct = count.ToString(CultureInfo.InvariantCulture);
+        if (!string.Equals(countText, ct, StringComparison.Ordinal)) { countText = ct; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CountText))); }
+    }
+
     public bool Ui { get => ui; set => SetField(ref ui, value); }
     public bool Disabled { get => disabled; set => SetField(ref disabled, value); }
 
@@ -368,12 +816,20 @@ internal sealed class MapCfgItem : INotifyPropertyChanged
     public required string Max { get; init; }
     public required string ValueType { get; init; }
     public required string DefaultValue { get; init; }
+    public required string BaselineValue { get; init; }
+    public bool HasExistingBaseline { get; init; }
 
     public string RangeText => $"{Min} ~ {Max}";
 
-    public bool IsModified => !string.Equals(value, DefaultValue, StringComparison.Ordinal);
+    public bool IsModified => !string.Equals(value, BaselineValue, StringComparison.Ordinal);
 
-    public string StatusText => IsModified ? "已修改" : "默认";
+    public bool IsDifferentFromDefault => !string.Equals(value, DefaultValue, StringComparison.Ordinal);
+
+    public string StatusText => IsModified ? "已修改" : "未修改";
+
+    public string StatusToolTip => HasExistingBaseline
+        ? $"仓库现存值: {BaselineValue}（v26 默认: {DefaultValue}）"
+        : $"v26 默认值: {DefaultValue}";
 
     public string Value
     {
@@ -389,6 +845,7 @@ internal sealed class MapCfgItem : INotifyPropertyChanged
             this.value = cleaned;
             OnPropertyChanged();
             OnPropertyChanged(nameof(IsModified));
+            OnPropertyChanged(nameof(IsDifferentFromDefault));
             OnPropertyChanged(nameof(StatusText));
         }
     }
@@ -528,6 +985,7 @@ internal sealed class AppSettings
     public bool AutoNormalizePunctuation { get; set; } = true;
     public ThemeSettings Theme { get; set; } = new();
     public MapsEntryDefaults MapsDefaults { get; set; } = new();
+    public int MapsDefaultsVersion { get; set; }
     public RewardDefaults RewardsDefaults { get; set; } = new();
     public Dictionary<string, string> MapCfgDefaults { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public GitHubSettings GitHub { get; set; } = new();
@@ -579,21 +1037,23 @@ internal sealed class AppSettings
     public static AppSettings Load()
     {
         AppSettings settings;
+        var loadedFromFile = false;
 
         try
         {
             if (File.Exists(FilePath))
             {
                 settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath)) ?? new AppSettings();
+                loadedFromFile = true;
             }
             else
             {
-                settings = new AppSettings();
+                settings = new AppSettings { MapsDefaultsVersion = 2 };
             }
         }
         catch
         {
-            settings = new AppSettings();
+            settings = new AppSettings { MapsDefaultsVersion = 2 };
         }
 
         // Fill empty credentials from environment variables if available
@@ -604,6 +1064,20 @@ internal sealed class AppSettings
         settings.TencentSecretKey ??= Environment.GetEnvironmentVariable("TENCENT_SECRET_KEY");
         settings.OpenAiKey ??= Environment.GetEnvironmentVariable("VPKTRANSLATE_KEY");
         settings.MapsDefaults ??= new MapsEntryDefaults();
+        if (settings.MapsDefaultsVersion < 2)
+        {
+            if (settings.MapsDefaults.RequiredOnline == -1)
+            {
+                settings.MapsDefaults.RequiredOnline = 600;
+            }
+
+            settings.MapsDefaultsVersion = 2;
+            if (loadedFromFile)
+            {
+                settings.Save();
+            }
+        }
+
         settings.RewardsDefaults ??= new RewardDefaults();
         settings.MapCfgDefaults ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         settings.Theme ??= new ThemeSettings();
@@ -705,6 +1179,7 @@ internal sealed class Options
     public bool Quiet { get; init; }
     public bool BossesOnly { get; init; }
     public bool EntWatchOnly { get; init; }
+    public bool IncludePrimaryWeapons { get; init; }
     public string? AuditEntWatchPath { get; init; }
 
     public static Options? Parse(string[] args)
@@ -731,6 +1206,7 @@ internal sealed class Options
         var quiet = false;
         var bossesOnly = false;
         var entWatchOnly = false;
+        var includePrimaryWeapons = false;
         string? auditEntWatchPath = null;
 
         for (var i = 0; i < args.Length; i++)
@@ -802,6 +1278,9 @@ internal sealed class Options
                 case "--entwatch":
                     entWatchOnly = true;
                     break;
+                case "--include-primary":
+                    includePrimaryWeapons = true;
+                    break;
                 case "--audit-entwatch":
                     auditEntWatchPath = args[++i];
                     break;
@@ -841,6 +1320,7 @@ internal sealed class Options
             Quiet = quiet,
             BossesOnly = bossesOnly,
             EntWatchOnly = entWatchOnly,
+            IncludePrimaryWeapons = includePrimaryWeapons,
             AuditEntWatchPath = auditEntWatchPath is not null ? Path.GetFullPath(auditEntWatchPath) : null,
         };
     }

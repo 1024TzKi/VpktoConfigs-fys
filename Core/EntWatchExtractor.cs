@@ -19,6 +19,7 @@ internal sealed class EntWatchExtractionResult
     public required string MapName { get; init; }
     public required int EntityCount { get; init; }
     public required bool HasPointScript { get; init; }
+    public int SkippedPrimaryCount { get; init; }
     public required List<EntWatchItemRow> Items { get; init; }
     public required List<EntWatchIssue> ValidationIssues { get; init; }
 }
@@ -231,14 +232,14 @@ internal static class EntWatchExtractor
 
     // ==================== PUBLIC API ====================
 
-    public static EntWatchExtractionResult ExtractFromVpk(string outerVpkPath, string? targetMapName = null, Action<string>? log = null)
+    public static EntWatchExtractionResult ExtractFromVpk(string outerVpkPath, string? targetMapName = null, Action<string>? log = null, bool includePrimaryWeapons = false)
     {
         var (resolvedMap, entities) = LoadEntitiesFromVpk(outerVpkPath, targetMapName, log);
         SynthesizeAddOutputs(entities);
 
         var hasPointScript = entities.Any(e => e.Cls is "point_script" or "logic_script");
         var world = new MapWorld(entities);
-        var items = AnalyzeEntities(world);
+        var (items, skippedPrimary) = AnalyzeEntities(world, includePrimaryWeapons);
 
         var jsonc = BuildJsonc(items);
         var issues = ValidateJsonc(jsonc);
@@ -248,12 +249,13 @@ internal static class EntWatchExtractor
             MapName = resolvedMap,
             EntityCount = entities.Count,
             HasPointScript = hasPointScript,
+            SkippedPrimaryCount = skippedPrimary,
             Items = items,
             ValidationIssues = issues,
         };
     }
 
-    public static EntWatchAuditResult AuditAgainstVpk(IReadOnlyList<EntWatchItemRow> items, string outerVpkPath, string? targetMapName = null, Action<string>? log = null)
+    public static EntWatchAuditResult AuditAgainstVpk(IReadOnlyList<EntWatchItemRow> items, string outerVpkPath, string? targetMapName = null, Action<string>? log = null, bool includePrimaryWeapons = false)
     {
         var jsonc = BuildJsonc(items);
         var issues = ValidateJsonc(jsonc);
@@ -262,7 +264,7 @@ internal static class EntWatchExtractor
         SynthesizeAddOutputs(entities);
         var world = new MapWorld(entities);
 
-        AuditItemsAgainstWorld(items, world, issues);
+        AuditItemsAgainstWorld(items, world, issues, includePrimaryWeapons);
 
         return new EntWatchAuditResult
         {
@@ -939,7 +941,7 @@ internal static class EntWatchExtractor
 
     // ==================== V3+ ENTITY GRAPH EXTRACTOR ====================
 
-    private static List<EntWatchItemRow> AnalyzeEntities(MapWorld w)
+    private static (List<EntWatchItemRow> Items, int SkippedPrimaryCount) AnalyzeEntities(MapWorld w, bool includePrimaryWeapons)
     {
         var globallyUnlocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var e in w.Entities)
@@ -955,6 +957,7 @@ internal static class EntWatchExtractor
 
         var results = new List<EntWatchItemRow>();
         var seenWids = new HashSet<string>(StringComparer.Ordinal);
+        var skippedPrimary = 0;
 
         var orderedWeapons = w.Entities
             .Where(e => !string.IsNullOrEmpty(e.Hid) && WeaponSlot(e.Cls) >= 0)
@@ -967,6 +970,11 @@ internal static class EntWatchExtractor
             if (!seenWids.Add(weap.Hid)) continue;
 
             var slot = WeaponSlot(weap.Cls);
+            if (!includePrimaryWeapons && slot == 0)
+            {
+                skippedPrimary++;
+                continue;
+            }
             var isSubLump = !weap.Lump.Equals("default_ents", StringComparison.OrdinalIgnoreCase);
             var sameLump = isSubLump && w.ByLump.TryGetValue(weap.Lump, out var sl) ? sl : [];
 
@@ -1008,11 +1016,12 @@ internal static class EntWatchExtractor
         }
 
         // Order cleanly: Human (3) first, then Zombie (2), then by slot & name
-        return results
+        var ordered = results
             .OrderByDescending(x => x.Team)
             .ThenBy(x => x.Slot)
             .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
+        return (ordered, skippedPrimary);
     }
 
     private static List<EntWatchAbilityRow> ExtractAbilities(Ent weap, bool isSubLump, List<Ent> sameLump, MapWorld w, HashSet<string> globallyUnlocked)
@@ -1691,7 +1700,7 @@ internal static class EntWatchExtractor
 
     // ==================== VPK CROSS-AUDIT ====================
 
-    private static void AuditItemsAgainstWorld(IReadOnlyList<EntWatchItemRow> items, MapWorld w, List<EntWatchIssue> issues)
+    private static void AuditItemsAgainstWorld(IReadOnlyList<EntWatchItemRow> items, MapWorld w, List<EntWatchIssue> issues, bool includePrimaryWeapons)
     {
         var configuredWids = new HashSet<string>(items.Select(x => x.WeaponId.Trim()), StringComparer.Ordinal);
         var seenUnreg = new HashSet<string>(StringComparer.Ordinal);
@@ -1700,7 +1709,7 @@ internal static class EntWatchExtractor
         {
             if (string.IsNullOrEmpty(e.Hid) || !seenUnreg.Add(e.Hid)) continue;
             var sl = WeaponSlot(e.Cls);
-            if (sl < 0 || configuredWids.Contains(e.Hid)) continue;
+            if (sl < 0 || (!includePrimaryWeapons && sl == 0) || configuredWids.Contains(e.Hid)) continue;
             var isSub = !e.Lump.Equals("default_ents", StringComparison.OrdinalIgnoreCase);
             if (!string.IsNullOrEmpty(e.Name) && (e.Conns.Count > 0 || isSub))
             {

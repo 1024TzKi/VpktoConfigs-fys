@@ -1,7 +1,7 @@
 <Window x:Class="VpkToConfigs.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="VpkToConfigs v2.2.1 - CS2 ZE 地图翻译与配置生成工具"
+        Title="VpkToConfigs v2.2.8 - CS2 ZE 地图翻译与配置生成工具"
         Icon="pack://application:,,,/avatar.ico"
         Width="1160" Height="760"
         MinWidth="920" MinHeight="620"
@@ -30,7 +30,7 @@
                 <Image Source="pack://application:,,,/avatar.ico" Width="28" Height="28" Margin="0,0,10,0"/>
                 <TextBlock Text="VpkToConfigs" FontSize="19" FontWeight="Bold" VerticalAlignment="Center"/>
                 <Border Background="{DynamicResource AccentPrimary}" CornerRadius="5" Padding="7,2" Margin="10,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="v2.2.1 GUI" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextOnAccent}"/>
+                    <TextBlock Text="v2.2.8 GUI" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextOnAccent}"/>
                 </Border>
                 <TextBlock Text="FYS格式下的地图文本/地图配置的生成与写入"
                            Foreground="{DynamicResource TextSecondary}" FontSize="12.5"
@@ -209,12 +209,17 @@
                                 <TextBox Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" x:Name="MapNameBox"
                                          TextChanged="TargetSettingChanged" Margin="0,0,0,8"/>
 
-                                <TextBlock Grid.Row="2" Grid.Column="0" Text="作者 SteamID64" Style="{DynamicResource FieldLabel}"/>
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="作者64位id" Style="{DynamicResource FieldLabel}"/>
                                 <TextBox Grid.Row="2" Grid.Column="1" x:Name="AuthorBox"
                                          TextChanged="AuthorBox_TextChanged" Margin="0,0,8,8"
-                                         ToolTip="可选，17 位且以 7656 开头，多个作者用逗号分隔"/>
-                                <TextBlock Grid.Row="2" Grid.Column="2" x:Name="AuthorValidText" Text="可选"
-                                           Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,0,8"/>
+                                         ToolTip="17 位且以 7656 开头，多个作者用逗号分隔；新增仓库没有的地图时自动从创意工坊查询填入"/>
+                                <StackPanel Grid.Row="2" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,8">
+                                    <TextBlock x:Name="AuthorValidText" Text="可选"
+                                               Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                    <Button x:Name="BtnQueryWorkshopAuthor" Content="查询" Padding="8,4" FontSize="11.5"
+                                            Click="QueryWorkshopAuthor_Click"
+                                            ToolTip="从 Steam 创意工坊页面查询当前地图作者的 64 位 ID"/>
+                                </StackPanel>
 
                                 <CheckBox Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="2" x:Name="WriteToRepoCheck"
                                           Content="写入配置仓库 (cs2\2001)" IsChecked="True"
@@ -495,12 +500,12 @@
                         </Grid>
                     </Border>
 
-                    <!-- Left: ConVar Table | Right: Live CFG Preview -->
+                    <!-- Left: ConVar Table | Right: Live CFG Preview (Draggable Splitter) -->
                     <Grid Grid.Row="1">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="1.25*"/>
-                            <ColumnDefinition Width="12"/>
-                            <ColumnDefinition Width="0.75*"/>
+                            <ColumnDefinition Width="1.65*" MinWidth="520"/>
+                            <ColumnDefinition Width="10"/>
+                            <ColumnDefinition Width="0.65*" MinWidth="240"/>
                         </Grid.ColumnDefinitions>
 
                         <Border Grid.Column="0" Style="{DynamicResource CardBorder}">
@@ -511,54 +516,138 @@
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
 
-                                <TextBlock Grid.Row="0" Text="ConVar 参数列表（双击「当前值」直接修改，右侧实时预览）" Style="{DynamicResource SectionTitle}"/>
+                                <TextBlock Grid.Row="0" Text="ConVar 参数列表（直接点击「当前值」输入框修改，支持 Tab 切换下一项，右侧实时预览；可拖动中间分隔线调宽）"
+                                           Style="{DynamicResource SectionTitle}" TextTrimming="CharacterEllipsis"/>
 
                                 <DataGrid Grid.Row="1" x:Name="MapCfgGrid"
                                           AutoGenerateColumns="False"
                                           CanUserAddRows="False"
                                           CanUserDeleteRows="False"
                                           SelectionMode="Single"
+                                          SelectionUnit="FullRow"
                                           IsReadOnly="False"
+                                          MinRowHeight="44"
+                                          FontSize="13"
+                                          ScrollViewer.CanContentScroll="False"
                                           CellEditEnding="MapCfgGrid_CellEditEnding">
+                                    <DataGrid.RowStyle>
+                                        <Style TargetType="DataGridRow">
+                                            <Setter Property="MinHeight" Value="44"/>
+                                            <Style.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter Property="Background" Value="{DynamicResource BgHover}"/>
+                                                </Trigger>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter Property="Background" Value="{DynamicResource BgCardAlt}"/>
+                                                </Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </DataGrid.RowStyle>
+                                    <DataGrid.CellStyle>
+                                        <Style TargetType="DataGridCell">
+                                            <Setter Property="Padding" Value="10,8"/>
+                                            <Setter Property="BorderThickness" Value="0"/>
+                                            <Setter Property="Background" Value="Transparent"/>
+                                            <Setter Property="VerticalAlignment" Value="Stretch"/>
+                                            <Setter Property="VerticalContentAlignment" Value="Center"/>
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="DataGridCell">
+                                                        <Border Background="{TemplateBinding Background}"
+                                                                BorderBrush="{TemplateBinding BorderBrush}"
+                                                                BorderThickness="{TemplateBinding BorderThickness}"
+                                                                Padding="{TemplateBinding Padding}"
+                                                                SnapsToDevicePixels="True">
+                                                            <ContentPresenter VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                                              SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
+                                                        </Border>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                            <Style.Triggers>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter Property="Background" Value="Transparent"/>
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+                                                </Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </DataGrid.CellStyle>
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="分类" Binding="{Binding Category}" Width="78" IsReadOnly="True"/>
-                                        <DataGridTextColumn Header="参数名" Binding="{Binding Name}" Width="188" IsReadOnly="True">
+                                        <DataGridTextColumn Header="分类" Binding="{Binding Category}" Width="82" MinWidth="70" IsReadOnly="True">
                                             <DataGridTextColumn.ElementStyle>
                                                 <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="{DynamicResource TextKey}"/>
-                                                    <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, Segoe UI"/>
-                                                    <Setter Property="FontSize" Value="12"/>
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
+                                                    <Setter Property="FontSize" Value="12.5"/>
                                                     <Setter Property="VerticalAlignment" Value="Center"/>
                                                 </Style>
                                             </DataGridTextColumn.ElementStyle>
                                         </DataGridTextColumn>
-                                        <DataGridTextColumn Header="说明" Binding="{Binding Description}" Width="*" IsReadOnly="True">
+                                        <DataGridTextColumn Header="参数名" Binding="{Binding Name}" Width="225" MinWidth="170" IsReadOnly="True">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextKey}"/>
+                                                    <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, Segoe UI"/>
+                                                    <Setter Property="FontSize" Value="12.5"/>
+                                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                                    <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                                                    <Setter Property="ToolTip" Value="{Binding Name}"/>
+                                                </Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn Header="说明" Binding="{Binding Description}" Width="*" MinWidth="190" IsReadOnly="True">
                                             <DataGridTextColumn.ElementStyle>
                                                 <Style TargetType="TextBlock">
                                                     <Setter Property="TextWrapping" Value="Wrap"/>
-                                                    <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
+                                                    <Setter Property="LineHeight" Value="20"/>
+                                                    <Setter Property="FontSize" Value="13"/>
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+                                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                                    <Setter Property="ToolTip" Value="{Binding Description}"/>
                                                 </Style>
                                             </DataGridTextColumn.ElementStyle>
                                         </DataGridTextColumn>
-                                        <DataGridTextColumn Header="范围" Binding="{Binding RangeText}" Width="86" IsReadOnly="True"/>
-                                        <DataGridTextColumn Header="当前值" Binding="{Binding Value, UpdateSourceTrigger=PropertyChanged}" Width="78" IsReadOnly="False">
+                                        <DataGridTextColumn Header="范围" Binding="{Binding RangeText}" Width="98" MinWidth="84" IsReadOnly="True">
                                             <DataGridTextColumn.ElementStyle>
                                                 <Style TargetType="TextBlock">
-                                                    <Setter Property="FontWeight" Value="SemiBold"/>
-                                                    <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
+                                                    <Setter Property="FontSize" Value="12.5"/>
+                                                    <Setter Property="HorizontalAlignment" Value="Center"/>
+                                                    <Setter Property="VerticalAlignment" Value="Center"/>
                                                 </Style>
                                             </DataGridTextColumn.ElementStyle>
-                                            <DataGridTextColumn.EditingElementStyle>
-                                                <Style TargetType="TextBox">
-                                                    <Setter Property="Background" Value="{DynamicResource BgInput}"/>
-                                                    <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
-                                                    <Setter Property="CaretBrush" Value="{DynamicResource BorderFocus}"/>
-                                                    <Setter Property="BorderBrush" Value="{DynamicResource BorderFocus}"/>
-                                                    <Setter Property="Padding" Value="4,2"/>
-                                                </Style>
-                                            </DataGridTextColumn.EditingElementStyle>
                                         </DataGridTextColumn>
-                                        <DataGridTextColumn Header="状态" Binding="{Binding StatusText}" Width="56" IsReadOnly="True"/>
+                                        <DataGridTemplateColumn Header="当前值" Width="108" MinWidth="96">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBox Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                             Height="30"
+                                                             Padding="8,4"
+                                                             FontSize="13"
+                                                             FontWeight="SemiBold"
+                                                             HorizontalContentAlignment="Center"
+                                                             VerticalContentAlignment="Center"
+                                                             GotKeyboardFocus="MapCfgValueBox_GotKeyboardFocus"
+                                                             ToolTip="直接输入修改，默认值见「范围」列"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTextColumn Header="状态" Binding="{Binding StatusText}" Width="68" MinWidth="60" IsReadOnly="True">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="HorizontalAlignment" Value="Center"/>
+                                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                                    <Setter Property="FontSize" Value="12"/>
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextMuted}"/>
+                                                    <Setter Property="ToolTip" Value="{Binding StatusToolTip}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsModified}" Value="True">
+                                                            <Setter Property="Foreground" Value="{DynamicResource TextPreviewAction}"/>
+                                                            <Setter Property="FontWeight" Value="SemiBold"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
                                     </DataGrid.Columns>
                                 </DataGrid>
 
@@ -566,6 +655,10 @@
                                            Foreground="{DynamicResource TextSecondary}" Text="共 31 项参数"/>
                             </Grid>
                         </Border>
+
+                        <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Center" VerticalAlignment="Stretch"
+                                      Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeWE"
+                                      ToolTip="左右拖动调整参数列表与预览区宽度"/>
 
                         <Border Grid.Column="2" Style="{DynamicResource CardBorder}">
                             <Grid>
@@ -627,12 +720,12 @@
                         </Grid>
                     </Border>
 
-                    <!-- Left: Editable Stage Table | Right: Live JSONC Preview -->
+                    <!-- Left: Editable Stage Table | Right: Live JSONC Preview (Draggable Splitter) -->
                     <Grid Grid.Row="1">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="1.15*"/>
-                            <ColumnDefinition Width="12"/>
-                            <ColumnDefinition Width="0.85*"/>
+                            <ColumnDefinition Width="1.45*" MinWidth="540"/>
+                            <ColumnDefinition Width="10"/>
+                            <ColumnDefinition Width="0.65*" MinWidth="240"/>
                         </Grid.ColumnDefinitions>
 
                         <Border Grid.Column="0" Style="{DynamicResource CardBorder}">
@@ -643,23 +736,152 @@
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
 
-                                <TextBlock Grid.Row="0" Text="各关卡奖励数值（双击单元格可单独修改每关数值）" Style="{DynamicResource SectionTitle}"/>
+                                <TextBlock Grid.Row="0" Text="各关卡奖励数值（直接点击输入框修改，支持 Tab 顺序切换，右侧实时预览；可拖动中间分隔线调宽）"
+                                           Style="{DynamicResource SectionTitle}" TextTrimming="CharacterEllipsis"/>
 
                                 <DataGrid Grid.Row="1" x:Name="RewardsGrid"
                                           AutoGenerateColumns="False"
                                           CanUserAddRows="False"
                                           CanUserDeleteRows="False"
                                           SelectionMode="Single"
+                                          SelectionUnit="FullRow"
                                           IsReadOnly="False"
+                                          MinRowHeight="44"
+                                          FontSize="13"
+                                          ScrollViewer.CanContentScroll="False"
                                           CellEditEnding="RewardsGrid_CellEditEnding">
+                                    <DataGrid.ColumnHeaderStyle>
+                                        <Style TargetType="DataGridColumnHeader">
+                                            <Setter Property="Background" Value="{DynamicResource BgHeader}"/>
+                                            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
+                                            <Setter Property="FontWeight" Value="SemiBold"/>
+                                            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+                                            <Setter Property="Padding" Value="6,9"/>
+                                            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtle}"/>
+                                            <Setter Property="BorderThickness" Value="0,0,1,1"/>
+                                        </Style>
+                                    </DataGrid.ColumnHeaderStyle>
+                                    <DataGrid.RowStyle>
+                                        <Style TargetType="DataGridRow">
+                                            <Setter Property="MinHeight" Value="44"/>
+                                            <Style.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter Property="Background" Value="{DynamicResource BgHover}"/>
+                                                </Trigger>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter Property="Background" Value="{DynamicResource BgCardAlt}"/>
+                                                </Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </DataGrid.RowStyle>
+                                    <DataGrid.CellStyle>
+                                        <Style TargetType="DataGridCell">
+                                            <Setter Property="Padding" Value="6,8"/>
+                                            <Setter Property="BorderThickness" Value="0"/>
+                                            <Setter Property="Background" Value="Transparent"/>
+                                            <Setter Property="VerticalAlignment" Value="Stretch"/>
+                                            <Setter Property="VerticalContentAlignment" Value="Center"/>
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="DataGridCell">
+                                                        <Border Background="{TemplateBinding Background}"
+                                                                BorderBrush="{TemplateBinding BorderBrush}"
+                                                                BorderThickness="{TemplateBinding BorderThickness}"
+                                                                Padding="{TemplateBinding Padding}"
+                                                                SnapsToDevicePixels="True">
+                                                            <ContentPresenter VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                                              SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
+                                                        </Border>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                            <Style.Triggers>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter Property="Background" Value="Transparent"/>
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+                                                </Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </DataGrid.CellStyle>
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="关卡" Binding="{Binding Stage}" Width="50" IsReadOnly="True"/>
-                                        <DataGridTextColumn Header="通关云点" Binding="{Binding RankPasses, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
-                                        <DataGridTextColumn Header="伤害云点" Binding="{Binding RankDamage, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
-                                        <DataGridTextColumn Header="低保云点" Binding="{Binding RankIntern, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
-                                        <DataGridTextColumn Header="通关龙晶" Binding="{Binding EconPasses, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
-                                        <DataGridTextColumn Header="伤害龙晶" Binding="{Binding EconDamage, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
-                                        <DataGridTextColumn Header="低保龙晶" Binding="{Binding EconIntern, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
+                                        <DataGridTextColumn Header="关卡" Binding="{Binding Stage}" Width="56" MinWidth="50" IsReadOnly="True">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="HorizontalAlignment" Value="Center"/>
+                                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                                    <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
+                                                </Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTemplateColumn Header="通关云点" Width="*" MinWidth="78">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBox Text="{Binding RankPassesText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                             Height="30" Padding="6,4" FontSize="13" FontWeight="SemiBold"
+                                                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                                             GotKeyboardFocus="MapCfgValueBox_GotKeyboardFocus" LostFocus="RewardValueBox_LostFocus"
+                                                             ToolTip="rankPasses (int) - 通关云点"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTemplateColumn Header="伤害云点" Width="*" MinWidth="78">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBox Text="{Binding RankDamageText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                             Height="30" Padding="6,4" FontSize="13" FontWeight="SemiBold"
+                                                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                                             GotKeyboardFocus="MapCfgValueBox_GotKeyboardFocus" LostFocus="RewardValueBox_LostFocus"
+                                                             ToolTip="rankDamage (int) - 伤害结算云点比例"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTemplateColumn Header="低保云点" Width="*" MinWidth="78">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBox Text="{Binding RankInternText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                             Height="30" Padding="6,4" FontSize="13" FontWeight="SemiBold"
+                                                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                                             GotKeyboardFocus="MapCfgValueBox_GotKeyboardFocus" LostFocus="RewardValueBox_LostFocus"
+                                                             ToolTip="rankIntern (float) - 低保云点比例 (每分钟)"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTemplateColumn Header="通关龙晶" Width="*" MinWidth="78">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBox Text="{Binding EconPassesText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                             Height="30" Padding="6,4" FontSize="13" FontWeight="SemiBold"
+                                                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                                             GotKeyboardFocus="MapCfgValueBox_GotKeyboardFocus" LostFocus="RewardValueBox_LostFocus"
+                                                             ToolTip="econPasses (int) - 通关龙晶"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTemplateColumn Header="伤害龙晶" Width="*" MinWidth="78">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBox Text="{Binding EconDamageText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                             Height="30" Padding="6,4" FontSize="13" FontWeight="SemiBold"
+                                                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                                             GotKeyboardFocus="MapCfgValueBox_GotKeyboardFocus" LostFocus="RewardValueBox_LostFocus"
+                                                             ToolTip="econDamage (int) - 伤害结算龙晶比例"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                        <DataGridTemplateColumn Header="低保龙晶" Width="*" MinWidth="78">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBox Text="{Binding EconInternText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                             Height="30" Padding="6,4" FontSize="13" FontWeight="SemiBold"
+                                                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                                             GotKeyboardFocus="MapCfgValueBox_GotKeyboardFocus" LostFocus="RewardValueBox_LostFocus"
+                                                             ToolTip="econIntern (float) - 低保龙晶比例 (每分钟)"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
                                     </DataGrid.Columns>
                                 </DataGrid>
 
@@ -667,6 +889,10 @@
                                            Text="字段对应：rankPasses / rankDamage / rankIntern / econPasses / econDamage / econIntern"/>
                             </Grid>
                         </Border>
+
+                        <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Center" VerticalAlignment="Stretch"
+                                      Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeWE"
+                                      ToolTip="左右拖动调整奖励表格与预览区宽度"/>
 
                         <Border Grid.Column="2" Style="{DynamicResource CardBorder}">
                             <Grid>
@@ -758,12 +984,12 @@
                         </Grid>
                     </Border>
 
-                    <!-- Left: 3 Editable Sub-Tables | Right: Live JSONC Preview -->
+                    <!-- Left: 3 Editable Sub-Tables | Right: Live JSONC Preview (Draggable Splitter) -->
                     <Grid Grid.Row="1">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="1.22*"/>
-                            <ColumnDefinition Width="12"/>
-                            <ColumnDefinition Width="0.78*"/>
+                            <ColumnDefinition Width="1.55*" MinWidth="560"/>
+                            <ColumnDefinition Width="10"/>
+                            <ColumnDefinition Width="0.65*" MinWidth="240"/>
                         </Grid.ColumnDefinitions>
 
                         <Border Grid.Column="0" Style="{DynamicResource CardBorder}" Padding="12">
@@ -774,18 +1000,96 @@
                                               CanUserAddRows="False"
                                               CanUserDeleteRows="False"
                                               SelectionMode="Single"
+                                              SelectionUnit="FullRow"
                                               IsReadOnly="False"
+                                              MinRowHeight="44"
+                                              ScrollViewer.CanContentScroll="False"
+                                              ColumnHeaderStyle="{StaticResource InlineEditorColumnHeader}"
+                                              RowStyle="{StaticResource InlineEditorRow}"
+                                              CellStyle="{StaticResource InlineEditorCell}"
                                               CellEditEnding="BossGrid_CellEditEnding">
                                         <DataGrid.Columns>
-                                            <DataGridTextColumn Header="显示名 display" Binding="{Binding Display, UpdateSourceTrigger=PropertyChanged}" Width="1.1*"/>
-                                            <DataGridTextColumn Header="计数器 iterator" Binding="{Binding Iterator, UpdateSourceTrigger=PropertyChanged}" Width="1.2*"/>
-                                            <DataGridTextColumn Header="打击框 hitbox" Binding="{Binding Hitbox, UpdateSourceTrigger=PropertyChanged}" Width="1.1*"/>
-                                            <DataGridTextColumn Header="血条 counter" Binding="{Binding Counter, UpdateSourceTrigger=PropertyChanged}" Width="1.1*"/>
-                                            <DataGridTextColumn Header="后备 backup" Binding="{Binding Backup, UpdateSourceTrigger=PropertyChanged}" Width="0.9*"/>
-                                            <DataGridTextColumn Header="质量 mass" Binding="{Binding Mass, UpdateSourceTrigger=PropertyChanged}" Width="66"/>
-                                            <DataGridTextColumn Header="阶段 stages" Binding="{Binding Stages, UpdateSourceTrigger=PropertyChanged}" Width="68"/>
-                                            <DataGridCheckBoxColumn Header="增" Binding="{Binding Increase, UpdateSourceTrigger=PropertyChanged}" Width="36"/>
-                                            <DataGridCheckBoxColumn Header="反" Binding="{Binding Reverse, UpdateSourceTrigger=PropertyChanged}" Width="36"/>
+                                            <DataGridTemplateColumn Header="显示名" Width="1.05*" MinWidth="86">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Display, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="iterator" Width="1.25*" MinWidth="105">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Iterator, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellMonoTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="hitbox" Width="1.1*" MinWidth="95">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Hitbox, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellMonoTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="counter" Width="1.1*" MinWidth="95">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Counter, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellMonoTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="backup" Width="1.0*" MinWidth="88">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Backup, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellMonoTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="mass" Width="70" MinWidth="64">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Mass, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellCenterTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="stages" Width="66" MinWidth="60">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Stages, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellCenterTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="增" Width="44" MinWidth="40">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <CheckBox IsChecked="{Binding Increase, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                  Click="InlineCheckBox_Click" ToolTip="increase: iterator 为 OnHitMax 模式"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="反" Width="44" MinWidth="40">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <CheckBox IsChecked="{Binding Reverse, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                  Click="InlineCheckBox_Click" ToolTip="reverse: counter 为 OnHitMax 模式"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
                                         </DataGrid.Columns>
                                     </DataGrid>
                                 </TabItem>
@@ -796,14 +1100,60 @@
                                               CanUserAddRows="False"
                                               CanUserDeleteRows="False"
                                               SelectionMode="Single"
+                                              SelectionUnit="FullRow"
                                               IsReadOnly="False"
+                                              MinRowHeight="44"
+                                              ScrollViewer.CanContentScroll="False"
+                                              ColumnHeaderStyle="{StaticResource InlineEditorColumnHeader}"
+                                              RowStyle="{StaticResource InlineEditorRow}"
+                                              CellStyle="{StaticResource InlineEditorCell}"
                                               CellEditEnding="BossGrid_CellEditEnding">
                                         <DataGrid.Columns>
-                                            <DataGridTextColumn Header="显示名 display" Binding="{Binding Display, UpdateSourceTrigger=PropertyChanged}" Width="1.2*"/>
-                                            <DataGridTextColumn Header="目标名 target" Binding="{Binding Target, UpdateSourceTrigger=PropertyChanged}" Width="1.4*"/>
-                                            <DataGridTextColumn Header="打击框 hitbox" Binding="{Binding Hitbox, UpdateSourceTrigger=PropertyChanged}" Width="1.2*"/>
-                                            <DataGridTextColumn Header="格数 count" Binding="{Binding Count, UpdateSourceTrigger=PropertyChanged}" Width="80"/>
-                                            <DataGridTextColumn Header="阶段 stages" Binding="{Binding Stages, UpdateSourceTrigger=PropertyChanged}" Width="80"/>
+                                            <DataGridTemplateColumn Header="显示名 display" Width="1.15*" MinWidth="100">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Display, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="目标名 target" Width="1.45*" MinWidth="130">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Target, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellMonoTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="打击框 hitbox" Width="1.2*" MinWidth="110">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Hitbox, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellMonoTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="格数 count" Width="86" MinWidth="76">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Count, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellCenterTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="阶段 stages" Width="86" MinWidth="76">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Stages, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellCenterTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
                                         </DataGrid.Columns>
                                     </DataGrid>
                                 </TabItem>
@@ -814,16 +1164,42 @@
                                               CanUserAddRows="False"
                                               CanUserDeleteRows="False"
                                               SelectionMode="Single"
+                                              SelectionUnit="FullRow"
                                               IsReadOnly="False"
+                                              MinRowHeight="44"
+                                              ScrollViewer.CanContentScroll="False"
+                                              ColumnHeaderStyle="{StaticResource InlineEditorColumnHeader}"
+                                              RowStyle="{StaticResource InlineEditorRow}"
+                                              CellStyle="{StaticResource InlineEditorCell}"
                                               CellEditEnding="BossGrid_CellEditEnding">
                                         <DataGrid.Columns>
-                                            <DataGridTextColumn Header="显示名 display" Binding="{Binding Display, UpdateSourceTrigger=PropertyChanged}" Width="1.3*"/>
-                                            <DataGridTextColumn Header="UniqueHammerId (identity)" Binding="{Binding Identity, UpdateSourceTrigger=PropertyChanged}" Width="1.4*"/>
+                                            <DataGridTemplateColumn Header="显示名 display" Width="1*" MinWidth="160">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Display, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="UniqueHammerId (identity)" Width="1*" MinWidth="180">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Identity, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellMonoTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
                                         </DataGrid.Columns>
                                     </DataGrid>
                                 </TabItem>
                             </TabControl>
                         </Border>
+
+                        <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Center" VerticalAlignment="Stretch"
+                                      Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeWE"
+                                      ToolTip="左右拖动调整 Boss 列表与预览区宽度"/>
 
                         <Border Grid.Column="2" Style="{DynamicResource CardBorder}">
                             <Grid>
@@ -873,6 +1249,9 @@
                                 </Grid.ColumnDefinitions>
 
                                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <CheckBox x:Name="EntWatchIncludePrimaryCheck" Content="读取主武器" IsChecked="False"
+                                              Margin="0,0,14,0" VerticalAlignment="Center"
+                                              ToolTip="默认关闭（神器一般为副武器/匕首/C4）；勾选后提取与校验才会包含步枪/冲锋枪等主武器 (slot=0)"/>
                                     <TextBlock x:Name="EntWatchStatsText" Text="神器: 0  ·  人类: 0  ·  僵尸: 0  ·  技能: 0"
                                                Foreground="{DynamicResource TextSecondary}" FontSize="12" VerticalAlignment="Center" Margin="0,0,14,0"/>
                                     <TextBlock x:Name="EntWatchCiBadgeText" Text="v28 格式就绪"
@@ -916,19 +1295,19 @@
                         </Grid>
                     </Border>
 
-                    <!-- Left: Items + Abilities Grids | Right: Live v28 JSONC Preview -->
+                    <!-- Left: Items + Abilities Grids | Right: Live v28 JSONC Preview (Draggable Splitters) -->
                     <Grid Grid.Row="1">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="1.28*"/>
-                            <ColumnDefinition Width="12"/>
-                            <ColumnDefinition Width="0.72*"/>
+                            <ColumnDefinition Width="1.6*" MinWidth="580"/>
+                            <ColumnDefinition Width="10"/>
+                            <ColumnDefinition Width="0.65*" MinWidth="240"/>
                         </Grid.ColumnDefinitions>
 
                         <Grid Grid.Column="0">
                             <Grid.RowDefinitions>
-                                <RowDefinition Height="1.18*"/>
+                                <RowDefinition Height="1.18*" MinHeight="160"/>
                                 <RowDefinition Height="10"/>
-                                <RowDefinition Height="0.82*"/>
+                                <RowDefinition Height="0.82*" MinHeight="140"/>
                             </Grid.RowDefinitions>
 
                             <!-- Items Table -->
@@ -938,32 +1317,144 @@
                                         <RowDefinition Height="Auto"/>
                                         <RowDefinition Height="*"/>
                                     </Grid.RowDefinitions>
-                                    <TextBlock Grid.Row="0" Text="神器列表（选中一行在下方编辑技能；team: 3=人类 2=僵尸，slot: 0主 1副 2刀 4C4）" Style="{DynamicResource SectionTitle}"/>
+                                    <TextBlock Grid.Row="0" Text="神器列表（点击任意输入框即选中该行并在下方编辑技能；team: 3=人类 2=僵尸，slot: 0主 1副 2刀 4C4）"
+                                               Style="{DynamicResource SectionTitle}" TextTrimming="CharacterEllipsis"/>
                                     <DataGrid Grid.Row="1" x:Name="EntWatchItemsGrid"
                                               AutoGenerateColumns="False"
                                               CanUserAddRows="False"
                                               CanUserDeleteRows="False"
                                               SelectionMode="Single"
+                                              SelectionUnit="FullRow"
                                               IsReadOnly="False"
+                                              MinRowHeight="44"
+                                              ScrollViewer.CanContentScroll="False"
+                                              ColumnHeaderStyle="{StaticResource InlineEditorColumnHeader}"
+                                              RowStyle="{StaticResource InlineEditorRow}"
+                                              CellStyle="{StaticResource InlineEditorCell}"
                                               SelectionChanged="EntWatchItemsGrid_SelectionChanged"
                                               CellEditEnding="EntWatchGrid_CellEditEnding">
                                         <DataGrid.Columns>
-                                            <DataGridTextColumn Header="名称 name" Binding="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Width="1.15*"/>
-                                            <DataGridTextColumn Header="短名" Binding="{Binding ShortName, UpdateSourceTrigger=PropertyChanged}" Width="0.75*"/>
-                                            <DataGridTextColumn Header="weaponId" Binding="{Binding WeaponId, UpdateSourceTrigger=PropertyChanged}" Width="74"/>
-                                            <DataGridTextColumn Header="阵营" Binding="{Binding Team, UpdateSourceTrigger=PropertyChanged}" Width="44"/>
-                                            <DataGridTextColumn Header="槽位" Binding="{Binding Slot, UpdateSourceTrigger=PropertyChanged}" Width="44"/>
-                                            <DataGridTextColumn Header="数量" Binding="{Binding Count, UpdateSourceTrigger=PropertyChanged}" Width="46"/>
-                                            <DataGridCheckBoxColumn Header="HUD" Binding="{Binding Ui, UpdateSourceTrigger=PropertyChanged}" Width="44"/>
-                                            <DataGridCheckBoxColumn Header="免门槛" Binding="{Binding NoPrerequisite, UpdateSourceTrigger=PropertyChanged}" Width="52"/>
-                                            <DataGridCheckBoxColumn Header="禁用" Binding="{Binding Disabled, UpdateSourceTrigger=PropertyChanged}" Width="42"/>
-                                            <DataGridTextColumn Header="triggers" Binding="{Binding Triggers, UpdateSourceTrigger=PropertyChanged}" Width="0.9*"/>
-                                            <DataGridTextColumn Header="hitboxes" Binding="{Binding Hitboxes, UpdateSourceTrigger=PropertyChanged}" Width="0.7*"/>
-                                            <DataGridTextColumn Header="技能" Binding="{Binding AbilityCount}" IsReadOnly="True" Width="42"/>
+                                            <DataGridTemplateColumn Header="名称 name" Width="1.2*" MinWidth="100">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="短名" Width="0.8*" MinWidth="72">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding ShortName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellCenterTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="weaponId" Width="88" MinWidth="80">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding WeaponId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellCenterTextBox}"
+                                                                 FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="阵营" Width="56" MinWidth="50">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding TeamText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellCenterTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"
+                                                                 LostFocus="EntWatchValueBox_LostFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="槽位" Width="56" MinWidth="50">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding SlotText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellCenterTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"
+                                                                 LostFocus="EntWatchValueBox_LostFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="数量" Width="56" MinWidth="50">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding CountText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellCenterTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"
+                                                                 LostFocus="EntWatchValueBox_LostFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="HUD" Width="46" MinWidth="42">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <CheckBox IsChecked="{Binding Ui, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                  Click="InlineCheckBox_Click"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="免门槛" Width="58" MinWidth="54">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <CheckBox IsChecked="{Binding NoPrerequisite, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                  Click="InlineCheckBox_Click"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="禁用" Width="46" MinWidth="42">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <CheckBox IsChecked="{Binding Disabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                  Click="InlineCheckBox_Click"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="triggers" Width="1.0*" MinWidth="92">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Triggers, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellMonoTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="hitboxes" Width="0.85*" MinWidth="80">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Hitboxes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellMonoTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTextColumn Header="技能" Binding="{Binding AbilityCount}" IsReadOnly="True" Width="46" MinWidth="42">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="HorizontalAlignment" Value="Center"/>
+                                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                                        <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
+                                                    </Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
                                         </DataGrid.Columns>
                                     </DataGrid>
                                 </Grid>
                             </Border>
+
+                            <GridSplitter Grid.Row="1" Height="6" HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                                          Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeNS"
+                                          ToolTip="上下拖动调整神器列表与技能列表高度"/>
 
                             <!-- Abilities Table for Selected Item -->
                             <Border Grid.Row="2" Style="{DynamicResource CardBorder}" Padding="12">
@@ -974,30 +1465,124 @@
                                     </Grid.RowDefinitions>
                                     <TextBlock Grid.Row="0" x:Name="EntWatchAbilityHeaderText"
                                                Text="选中神器的技能列表 (abilities) — mode: 0无 1提示 2CD 3次数 4次+CD 5N次CD 6/7燃料 8计数"
-                                               Style="{DynamicResource SectionTitle}"/>
+                                               Style="{DynamicResource SectionTitle}" TextTrimming="CharacterEllipsis"/>
                                     <DataGrid Grid.Row="1" x:Name="EntWatchAbilitiesGrid"
                                               AutoGenerateColumns="False"
                                               CanUserAddRows="False"
                                               CanUserDeleteRows="False"
                                               SelectionMode="Single"
+                                              SelectionUnit="FullRow"
                                               IsReadOnly="False"
+                                              MinRowHeight="44"
+                                              ScrollViewer.CanContentScroll="False"
+                                              ColumnHeaderStyle="{StaticResource InlineEditorColumnHeader}"
+                                              RowStyle="{StaticResource InlineEditorRow}"
+                                              CellStyle="{StaticResource InlineEditorCell}"
                                               CellEditEnding="EntWatchGrid_CellEditEnding">
                                         <DataGrid.Columns>
-                                            <DataGridTextColumn Header="标签 tag" Binding="{Binding Tag, UpdateSourceTrigger=PropertyChanged}" Width="0.75*"/>
-                                            <DataGridTextColumn Header="type" Binding="{Binding Type, UpdateSourceTrigger=PropertyChanged}" Width="76"/>
-                                            <DataGridTextColumn Header="event" Binding="{Binding Event, UpdateSourceTrigger=PropertyChanged}" Width="108"/>
-                                            <DataGridTextColumn Header="hammerId" Binding="{Binding HammerId, UpdateSourceTrigger=PropertyChanged}" Width="76"/>
-                                            <DataGridTextColumn Header="mode" Binding="{Binding Mode, UpdateSourceTrigger=PropertyChanged}" Width="48"/>
-                                            <DataGridTextColumn Header="CD" Binding="{Binding Cooldown, UpdateSourceTrigger=PropertyChanged}" Width="50"/>
-                                            <DataGridTextColumn Header="次数" Binding="{Binding MaxUses, UpdateSourceTrigger=PropertyChanged}" Width="50"/>
-                                            <DataGridTextColumn Header="measure" Binding="{Binding Measure, UpdateSourceTrigger=PropertyChanged}" Width="68"/>
-                                            <DataGridTextColumn Header="container" Binding="{Binding Container, UpdateSourceTrigger=PropertyChanged}" Width="72"/>
-                                            <DataGridCheckBoxColumn Header="提示" Binding="{Binding Message, UpdateSourceTrigger=PropertyChanged}" Width="42"/>
+                                            <DataGridTemplateColumn Header="标签 tag" Width="1.0*" MinWidth="82">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Tag, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="type" Width="90" MinWidth="80">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Type, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellCenterTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="event" Width="118" MinWidth="102">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Event, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellMonoTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="hammerId" Width="88" MinWidth="78">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding HammerId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellCenterTextBox}"
+                                                                 FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="mode" Width="56" MinWidth="50">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding ModeText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellCenterTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"
+                                                                 LostFocus="EntWatchValueBox_LostFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="CD" Width="62" MinWidth="54">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Cooldown, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellCenterTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="次数" Width="62" MinWidth="54">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding MaxUses, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellCenterTextBox}"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="measure" Width="84" MinWidth="74">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Measure, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellCenterTextBox}"
+                                                                 FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="container" Width="84" MinWidth="74">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBox Text="{Binding Container, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 Style="{StaticResource InlineCellCenterTextBox}"
+                                                                 FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
+                                                                 GotKeyboardFocus="InlineCell_GotKeyboardFocus"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="提示" Width="46" MinWidth="42">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <CheckBox IsChecked="{Binding Message, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                  Click="InlineCheckBox_Click"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
                                         </DataGrid.Columns>
                                     </DataGrid>
                                 </Grid>
                             </Border>
                         </Grid>
+
+                        <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Center" VerticalAlignment="Stretch"
+                                      Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeWE"
+                                      ToolTip="左右拖动调整神器表格与预览区宽度"/>
 
                         <!-- Right: Live v28 Preview -->
                         <Border Grid.Column="2" Style="{DynamicResource CardBorder}">
@@ -1007,7 +1592,8 @@
                                     <RowDefinition Height="*"/>
                                 </Grid.RowDefinitions>
 
-                                <TextBlock Grid.Row="0" x:Name="EntWatchPreviewTitle" Text="桌面/&lt;map&gt;.jsonc 实时预览 (v28 · 不写入仓库)" Style="{DynamicResource SectionTitle}"/>
+                                <TextBlock Grid.Row="0" x:Name="EntWatchPreviewTitle" Text="桌面/&lt;map&gt;.jsonc (v28 · 不写入仓库)"
+                                           Style="{DynamicResource SectionTitle}" TextTrimming="CharacterEllipsis"/>
 
                                 <TextBox Grid.Row="1" x:Name="EntWatchPreviewBox"
                                          IsReadOnly="True"
@@ -1084,11 +1670,33 @@
                                 <TextBox Grid.Row="2" Grid.Column="1" x:Name="MapsPriceBox" Margin="0,0,0,8" TextChanged="MapsFieldChanged"/>
 
                                 <TextBlock Grid.Row="3" Grid.Column="0" Text="时段 certainTimes" Style="{DynamicResource FieldLabel}"/>
-                                <TextBox Grid.Row="3" Grid.Column="1" x:Name="MapsCertainTimesBox" Margin="0,0,0,8" TextChanged="MapsFieldChanged"
-                                         ToolTip="逗号分隔，例如 -1 或 9,10,11"/>
+                                <Grid Grid.Row="3" Grid.Column="1" Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="64"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="64"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="起点" Style="{DynamicResource FieldLabel}" Margin="0,0,6,0"/>
+                                    <TextBox Grid.Column="1" x:Name="MapsCertainTimesStartBox" HorizontalContentAlignment="Center"
+                                             TextChanged="MapsFieldChanged"
+                                             ToolTip="开始小时（0~23），例如 起点 7 终点 23 生成 [7, 8, ..., 23]；留空或填 -1 表示不限时段"/>
+                                    <TextBlock Grid.Column="2" Text="终点" Style="{DynamicResource FieldLabel}" Margin="12,0,6,0"/>
+                                    <TextBox Grid.Column="3" x:Name="MapsCertainTimesEndBox" HorizontalContentAlignment="Center"
+                                             TextChanged="MapsFieldChanged"
+                                             ToolTip="结束小时（0~23），支持跨夜区间（如 起点 22 终点 6）；留空或填 -1 表示不限时段"/>
+                                    <Button Grid.Column="4" Content="不限 (-1)" Padding="8,4" FontSize="11.5" Margin="10,0,0,0"
+                                            Click="ClearMapsCertainTimes_Click" ToolTip="清空起止点，设为全天不限 [-1]"/>
+                                    <TextBlock Grid.Column="5" x:Name="MapsCertainTimesSummaryText" Text="全天不限 [-1]"
+                                               Foreground="{DynamicResource TextMuted}" FontSize="11.5" VerticalAlignment="Center"
+                                               Margin="10,0,0,0" TextTrimming="CharacterEllipsis"/>
+                                </Grid>
 
                                 <TextBlock Grid.Row="4" Grid.Column="0" Text="在线时长 requiredOnline" Style="{DynamicResource FieldLabel}"/>
-                                <TextBox Grid.Row="4" Grid.Column="1" x:Name="MapsReqOnlineBox" Margin="0,0,0,8" TextChanged="MapsFieldChanged"/>
+                                <TextBox Grid.Row="4" Grid.Column="1" x:Name="MapsReqOnlineBox" Margin="0,0,0,8" TextChanged="MapsFieldChanged"
+                                         ToolTip="默认 600（-1 表示不限制）"/>
 
                                 <TextBlock Grid.Row="5" Grid.Column="0" Text="玩家数 requiredPlayers" Style="{DynamicResource FieldLabel}"/>
                                 <TextBox Grid.Row="5" Grid.Column="1" x:Name="MapsReqPlayersBox" Margin="0,0,0,8" TextChanged="MapsFieldChanged"/>

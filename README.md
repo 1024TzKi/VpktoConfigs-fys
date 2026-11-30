@@ -1,4 +1,4 @@
-# VpkToConfigs v2.2.1
+# VpkToConfigs v2.2.8
 
 **CS2 ZE（FYS 格式）地图文本提取、多引擎翻译、配置可视化编辑与 GitHub PR 一键提交工具（WPF GUI + CLI 双模式）**
 
@@ -34,13 +34,13 @@
 
 | 标签页 | 主要功能 |
 | --- | --- |
-| **工作台** | 拖放/选择 VPK 或目录、地图名与作者 SteamID64 实时校验、仓库路径校验、写入项预览、一键「翻译并写入」/「仅翻译」/「写入配置」、进度条、取消任务与实时日志 |
+| **工作台** | 拖放/选择 VPK 或目录、地图名与作者64位id 实时校验（新增仓库尚无的地图时自动从 Steam 创意工坊查询并填入作者64位id，亦支持一键重新查询）、仓库路径校验、写入项预览、一键「翻译并写入」/「仅翻译」/「写入配置」、进度条、取消任务与实时日志 |
 | **翻译校对** | 搜索与按状态筛选（待翻译 / 已翻译 / 缓存复用 / 手动修改 / 失败 / 跳过）、双击单元格编辑译文（保留 `blocked`/`countdown` 等扩展字段）、重试失败项、忽略缓存重翻、一键标点规范化 |
 | **地图配置** | 完整覆盖 `map-configs/<map>.cfg` 全部 31 项 ConVar（分类、说明、范围、默认值）、筛选与搜索、导入已有 `.cfg`、右侧实时预览 v26 格式、保存默认项与自动/手动写入 |
 | **奖励配置** | 独立编辑 `rewards/<map>.jsonc`，支持 1..N 关卡数增减、逐关编辑 6 项数值、第 1 关同步全部关卡、右侧实时预览 |
 | **Boss 配置** | 独立编辑 `bosses/<map>.jsonc`，支持 **⚡ 从 VPK 智能提取 Boss**（经 284 张官服地图验证的 v3 实体图算法，同时存在真 `backup` 与 `mass` 时优先 `backup + counter + reverse`，否则自动计算 `mass`）、**🔍 对照 VPK 校验现有配置**（自动揪出拼写错、板块填错、方向反、失效 HammerID）、**一键转 Monster** 与 `Proxy` 脚本预警 |
-| **神器配置** | 独立编辑 EntWatch v28 神器配置（**生成到本地桌面 `<map>.jsonc`，不加入当前配置仓库**），支持 **⚡ 从 VPK 智能提取神器**（自动识别武器 `slot`/`team`/`triggers`/`hitboxes`/`measure`/`container`、按钮/`game_ui`/`relay`/`breakable` 技能及冷却与次数）、**🔍 严格 CI + VPK 交叉校验**（逐行缩进/字段白名单/模式冲突/阵营过滤器/静态 `count > 1`/未登记武器检查）、导入编辑与 UTF-8 无 BOM 纯 LF 导出 |
-| **预定参数** | 可视化编辑 `maps.json` 预定参数条目（`Admin`、`CertainTimes`、`Cooldown`、`Nomination`、`Price`、`RequiredOnline`、`RequiredPlayers`）并实时预览 |
+| **神器配置** | 独立编辑 EntWatch v28 神器配置（**生成到本地桌面 `<map>.jsonc`，不加入当前配置仓库**），支持 **⚡ 从 VPK 智能提取神器**（提供「读取主武器」开关，默认关闭仅提取副武器/匕首/C4；自动识别武器 `slot`/`team`/`triggers`/`hitboxes`/`measure`/`container`、按钮/`game_ui`/`relay`/`breakable` 技能及冷却与次数）、**🔍 严格 CI + VPK 交叉校验**（逐行缩进/字段白名单/模式冲突/阵营过滤器/静态 `count > 1`/未登记武器检查）、导入编辑与 UTF-8 无 BOM 纯 LF 导出 |
+| **预定参数** | 可视化编辑 `maps.json` 预定参数条目（`Admin`、`CertainTimes` 起止点自动展开区间如 起点 `7` 终点 `23`、`Cooldown`、`Nomination`、`Price`、`RequiredOnline` 默认 `600`、`RequiredPlayers`）并实时预览 |
 | **GitHub / PR** | PAT 加密登录、自动识别 `origin`/`upstream` 与当前分支、一键「切回主分支」/「同步上游」、查看变更文件与 `git diff`、支持「丢弃选中改动」（带二次确认）、基于干净上游基线隔离建分支并一键推送创建/更新 PR |
 | **翻译引擎与设置** | 配置默认翻译引擎、目标语言、请求间隔、网络代理（含连通性测试）、Git 环境检测与安装、Fork 并克隆远端配置仓库、各引擎 API 凭据及本地翻译缓存管理 |
 | **外观与主题** | 深色 / 浅色 / 自定义颜色模式、8 套预设主题、5 项核心颜色拾取与实时预览 |

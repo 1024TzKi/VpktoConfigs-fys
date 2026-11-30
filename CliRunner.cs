@@ -73,6 +73,7 @@ internal static class CliRunner
             Quiet = options.Quiet,
             BossesOnly = options.BossesOnly,
             EntWatchOnly = options.EntWatchOnly,
+            IncludePrimaryWeapons = options.IncludePrimaryWeapons,
             AuditEntWatchPath = options.AuditEntWatchPath,
         };
 
@@ -234,6 +235,7 @@ internal static class CliRunner
 
         var settings = AppSettings.Load();
         var repo = ResolveRepo(options, settings);
+        var map = options.MapName ?? extraction.PrimaryName;
 
         if (repo is not null)
         {
@@ -241,6 +243,25 @@ internal static class CliRunner
         }
 
         var authors = repo is null ? [] : ResolveAuthors(options);
+
+        if (repo is not null && options.Author is null && authors.Length == 0 && !RepoWriter.IsExistingMap(repo, map))
+        {
+            var wid = SteamWorkshopService.TryExtractWorkshopId(options.Input);
+            if (wid is not null)
+            {
+                Console.WriteLine($"仓库中尚无地图 {map}，正在从创意工坊 ({wid}) 自动查询作者64位id ...");
+                var lookup = await SteamWorkshopService.FetchAuthorsAsync(wid);
+                if (lookup.Authors.Length > 0)
+                {
+                    authors = lookup.Authors;
+                    Console.WriteLine($"  √ 自动获取作者64位id [{lookup.Source}]: {string.Join(", ", authors)}");
+                }
+                else if (!string.IsNullOrWhiteSpace(lookup.Error))
+                {
+                    Console.WriteLine($"  ! 自动查询作者64位id失败（已跳过）: {lookup.Error}");
+                }
+            }
+        }
 
         var todo = extraction.Entries.Select(x => x.Value).Where(TextHelper.NeedsTranslation).ToList();
         var summary = await Translator.TranslateAllAsync(options, todo, log: Console.WriteLine);
@@ -252,8 +273,6 @@ internal static class CliRunner
             var text = summary.Translated.TryGetValue(value, out var zh) ? zh : value;
             root[key] = new JsonObject { ["translation"] = TextHelper.NormalizePunctuation(text) };
         }
-
-        var map = options.MapName ?? extraction.PrimaryName;
 
         if (options.DryRun)
         {
@@ -347,7 +366,7 @@ internal static class CliRunner
         EntWatchExtractionResult res;
         try
         {
-            res = EntWatchExtractor.ExtractFromVpk(options.Input, options.MapName, Console.WriteLine);
+            res = EntWatchExtractor.ExtractFromVpk(options.Input, options.MapName, Console.WriteLine, options.IncludePrimaryWeapons);
         }
         catch (Exception e)
         {
@@ -364,7 +383,8 @@ internal static class CliRunner
         var p1 = res.ValidationIssues.Count(i => i.Severity == "P1");
         var p2 = res.ValidationIssues.Count(i => i.Severity == "P2");
 
-        Console.WriteLine($"地图: {map}（实体 {res.EntityCount}）| 神器={res.Items.Count} (人类={hmCnt}, 僵尸={zmCnt}) | 技能={abCnt} | CI校验: P0={p0}, P1={p1}, P2={p2}");
+        Console.WriteLine($"地图: {map}（实体 {res.EntityCount}）| 神器={res.Items.Count} (人类={hmCnt}, 僵尸={zmCnt}) | 技能={abCnt} | CI校验: P0={p0}, P1={p1}, P2={p2}"
+            + (res.SkippedPrimaryCount > 0 ? $" | 已跳过主武器={res.SkippedPrimaryCount}" : string.Empty));
         if (res.HasPointScript)
         {
             Console.WriteLine("提示: 检测到地图含 point_script/logic_script，部分脚本托管的冷却/次数建议人工核对。");
@@ -422,7 +442,7 @@ internal static class CliRunner
                 try
                 {
                     var (_, parsedItems) = EntWatchExtractor.ParseJsonc(rawText);
-                    var vpkAudit = EntWatchExtractor.AuditAgainstVpk(parsedItems, resolved, options.MapName, Console.WriteLine);
+                    var vpkAudit = EntWatchExtractor.AuditAgainstVpk(parsedItems, resolved, options.MapName, Console.WriteLine, options.IncludePrimaryWeapons);
                     // Merge VPK-specific LUMP_* issues (avoid duplicating CI issues)
                     foreach (var vi in vpkAudit.Issues.Where(x => x.Code.StartsWith("LUMP_", StringComparison.Ordinal)))
                     {
@@ -477,7 +497,7 @@ internal static class CliRunner
 
             if (parsed is null)
             {
-                Console.Error.WriteLine("× --author 不是合法的 SteamID64，已跳过作者填写");
+                Console.Error.WriteLine("× --author 不是合法的作者64位id，已跳过作者填写");
                 return [];
             }
 
@@ -490,14 +510,15 @@ internal static class CliRunner
     private static void Usage()
     {
         Console.WriteLine("""
-            VpkToConfigs v2.2.1 (GUI + CLI)
+            VpkToConfigs v2.2.8 (GUI + CLI)
             直接双击运行启动图形界面；或传入命令行参数进入 CLI 模式：
 
             Usage: VpkToConfigs.exe <file.jsonc | xxx_dir.vpk | folder> [output] [options]
 
               --cli                      强制使用命令行模式
               --bosses                   从 VPK 智能提取 Boss 配置并输出 bosses/<map>.jsonc（支持 --dry）
-              --entwatch                 从 VPK 智能提取 EntWatch v28 神器配置并生成到桌面（不写入仓库，支持 --dry）
+              --entwatch                 从 VPK 智能提取 EntWatch v28 神器配置并生成到桌面（默认忽略主武器，支持 --dry）
+              --include-primary          配合 --entwatch / --audit-entwatch 读取主武器 (slot=0，默认关闭)
               --audit-entwatch <jsonc>   按 v28 CI 规范校验指定神器配置（若同时传入 VPK 则交叉核验实体）
               --provider <name>          auto (default) | bing | youdao | baidu | tencent | mymemory | openai
               --appid <id>        baidu appid (env BAIDU_APPID)

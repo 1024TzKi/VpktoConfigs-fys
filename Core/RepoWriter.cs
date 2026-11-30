@@ -115,7 +115,7 @@ internal static class RepoWriter
                 {
                     Label = "作者列表 (mappers.json)",
                     RelativePath = Path.Combine("sharp", "configs", "mappers.json"),
-                    ActionText = "未填 SteamID64 → 跳过",
+                    ActionText = "未填作者64位id → 跳过",
                     WillBackup = false,
                     WillSkip = true,
                 });
@@ -242,7 +242,7 @@ internal static class RepoWriter
             }
             else
             {
-                log?.Invoke("  - 没有作者 SteamID64，跳过 mappers.json");
+                log?.Invoke("  - 没有作者64位id，跳过 mappers.json");
             }
         }
     }
@@ -482,7 +482,7 @@ internal static class RepoWriter
         return reader.ReadToEnd().Replace("\r\n", "\n");
     }
 
-    public static List<MapCfgItem> LoadCfgItems(IReadOnlyDictionary<string, string>? overrides = null)
+    public static List<MapCfgItem> LoadCfgItems(IReadOnlyDictionary<string, string>? overrides = null, bool useOverridesAsBaseline = false)
     {
         var lines = ReadCfgTemplate().Split('\n');
         var items = new List<MapCfgItem>();
@@ -540,6 +540,7 @@ internal static class RepoWriter
                 var val = overrides is not null && overrides.TryGetValue(name, out var ov) && !string.IsNullOrWhiteSpace(ov)
                     ? ov.Trim()
                     : defVal;
+                var baseline = useOverridesAsBaseline ? val : defVal;
 
                 items.Add(new MapCfgItem(val)
                 {
@@ -550,6 +551,8 @@ internal static class RepoWriter
                     Max = max,
                     ValueType = type,
                     DefaultValue = defVal,
+                    BaselineValue = baseline,
+                    HasExistingBaseline = useOverridesAsBaseline,
                 });
 
                 desc = string.Empty;

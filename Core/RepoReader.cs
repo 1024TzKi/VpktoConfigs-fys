@@ -201,7 +201,7 @@ internal static class RepoReader
                         Cooldown = entry.TryGetProperty("cooldown", out var cd) && cd.ValueKind == JsonValueKind.Number ? cd.GetInt32() : 100,
                         Nomination = !entry.TryGetProperty("nomination", out var nom) || nom.ValueKind != JsonValueKind.False,
                         Price = entry.TryGetProperty("price", out var pr) && pr.ValueKind == JsonValueKind.Number ? pr.GetInt32() : 300,
-                        RequiredOnline = entry.TryGetProperty("requiredOnline", out var ro) && ro.ValueKind == JsonValueKind.Number ? ro.GetInt32() : -1,
+                        RequiredOnline = entry.TryGetProperty("requiredOnline", out var ro) && ro.ValueKind == JsonValueKind.Number ? ro.GetInt32() : 600,
                         RequiredPlayers = entry.TryGetProperty("requiredPlayers", out var rp) && rp.ValueKind == JsonValueKind.Number ? rp.GetInt32() : -1,
                     };
                 }
