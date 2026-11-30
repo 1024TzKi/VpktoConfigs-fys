@@ -74,8 +74,20 @@ internal static class CliRunner
             BossesOnly = options.BossesOnly,
             EntWatchOnly = options.EntWatchOnly,
             IncludePrimaryWeapons = options.IncludePrimaryWeapons,
+            UnpackEntitiesOnly = options.UnpackEntitiesOnly,
             AuditEntWatchPath = options.AuditEntWatchPath,
         };
+
+        if (resolvedOptions.UnpackEntitiesOnly)
+        {
+            if (!isVpk)
+            {
+                Console.Error.WriteLine("--unpack 仅支持 VPK 或地图文件夹输入。");
+                return 1;
+            }
+
+            return await RunUnpackEntitiesAsync(resolvedOptions);
+        }
 
         if (resolvedOptions.BossesOnly)
         {
@@ -310,6 +322,21 @@ internal static class CliRunner
         return summary.Failed == 0 ? 0 : 2;
     }
 
+    private static async Task<int> RunUnpackEntitiesAsync(Options options)
+    {
+        try
+        {
+            var res = await EntityUnpacker.UnpackToDirectoryAsync(options.Input, options.Output, Console.WriteLine);
+            Console.WriteLine($"已解包实体至: {res.OutputDirectory}（{res.MapPackages} 个地图包 / {res.LumpCount} 个实体块 / {res.EntityCount} 个实体）");
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine("解包地图实体失败：" + e.Message);
+            return 1;
+        }
+    }
+
     private static int RunBossesVpk(Options options)
     {
         BossExtractionResult res;
@@ -510,12 +537,13 @@ internal static class CliRunner
     private static void Usage()
     {
         Console.WriteLine("""
-            VpkToConfigs v2.2.8 (GUI + CLI)
+            VpkToConfigs v2.2.9 (GUI + CLI)
             直接双击运行启动图形界面；或传入命令行参数进入 CLI 模式：
 
             Usage: VpkToConfigs.exe <file.jsonc | xxx_dir.vpk | folder> [output] [options]
 
               --cli                      强制使用命令行模式
+              --unpack                   按 VpkEntities 格式解包 VPK 全部实体块至桌面 <vpk名> 目录（可传 output 指定根目录）
               --bosses                   从 VPK 智能提取 Boss 配置并输出 bosses/<map>.jsonc（支持 --dry）
               --entwatch                 从 VPK 智能提取 EntWatch v28 神器配置并生成到桌面（默认忽略主武器，支持 --dry）
               --include-primary          配合 --entwatch / --audit-entwatch 读取主武器 (slot=0，默认关闭)

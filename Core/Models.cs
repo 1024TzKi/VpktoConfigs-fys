@@ -983,6 +983,7 @@ internal sealed class AppSettings
     public string? MyMemoryEmail { get; set; }
     public bool CreateBackup { get; set; }
     public bool AutoNormalizePunctuation { get; set; } = true;
+    public bool AutoUnpackEntitiesToDesktop { get; set; } = true;
     public ThemeSettings Theme { get; set; } = new();
     public MapsEntryDefaults MapsDefaults { get; set; } = new();
     public int MapsDefaultsVersion { get; set; }
@@ -1180,6 +1181,7 @@ internal sealed class Options
     public bool BossesOnly { get; init; }
     public bool EntWatchOnly { get; init; }
     public bool IncludePrimaryWeapons { get; init; }
+    public bool UnpackEntitiesOnly { get; init; }
     public string? AuditEntWatchPath { get; init; }
 
     public static Options? Parse(string[] args)
@@ -1207,6 +1209,7 @@ internal sealed class Options
         var bossesOnly = false;
         var entWatchOnly = false;
         var includePrimaryWeapons = false;
+        var unpackEntitiesOnly = false;
         string? auditEntWatchPath = null;
 
         for (var i = 0; i < args.Length; i++)
@@ -1281,6 +1284,9 @@ internal sealed class Options
                 case "--include-primary":
                     includePrimaryWeapons = true;
                     break;
+                case "--unpack":
+                    unpackEntitiesOnly = true;
+                    break;
                 case "--audit-entwatch":
                     auditEntWatchPath = args[++i];
                     break;
@@ -1321,6 +1327,7 @@ internal sealed class Options
             BossesOnly = bossesOnly,
             EntWatchOnly = entWatchOnly,
             IncludePrimaryWeapons = includePrimaryWeapons,
+            UnpackEntitiesOnly = unpackEntitiesOnly,
             AuditEntWatchPath = auditEntWatchPath is not null ? Path.GetFullPath(auditEntWatchPath) : null,
         };
     }

@@ -66,6 +66,8 @@ public partial class MainWindow : Window
 
     private CancellationTokenSource? activeCts;
     private CancellationTokenSource? workshopAuthorCts;
+    private CancellationTokenSource? unpackDesktopCts;
+    private string? lastUnpackedDesktopDir;
     private bool isBusy;
     private bool suppressSync;
 
@@ -130,11 +132,12 @@ public partial class MainWindow : Window
         Closing += (_, _) =>
         {
             CancelWorkshopAuthorLookup();
+            CancelDesktopUnpack();
             FlushPendingAutoSavesSync();
             SaveWindowBounds();
         };
 
-        AppendLog("VpkToConfigs v2.2.8 已就绪。拖入 *_dir.vpk、创意工坊文件夹 或 .jsonc 即可开始。");
+        AppendLog("VpkToConfigs v2.2.9 已就绪。拖入 *_dir.vpk、创意工坊文件夹 或 .jsonc 即可开始。");
 
         if (!string.IsNullOrWhiteSpace(initialPath))
         {
@@ -482,6 +485,7 @@ public partial class MainWindow : Window
             TargetLangBox.Text = settings.TargetLanguage;
             DelayMsBox.Text = settings.DelayMs.ToString(CultureInfo.InvariantCulture);
             AutoPunctuationCheck.IsChecked = settings.AutoNormalizePunctuation;
+            AutoUnpackDesktopCheck.IsChecked = settings.AutoUnpackEntitiesToDesktop;
 
             BaiduAppIdBox.Text = settings.BaiduAppId ?? string.Empty;
             BaiduSecretBox.Text = settings.BaiduSecret ?? string.Empty;
@@ -3620,6 +3624,7 @@ public partial class MainWindow : Window
         }
 
         CancelWorkshopAuthorLookup();
+        CancelDesktopUnpack();
         FlushPendingAutoSavesSync();
 
         SetBusy(true, isVpk ? "正在解析 VPK..." : "正在读取 JSONC...");
@@ -3816,6 +3821,12 @@ public partial class MainWindow : Window
                     {
                         _ = QueryWorkshopAuthorsAsync(resolved, extraction.PrimaryName, workshopId, manualTrigger: false);
                     }
+                }
+
+                // Auto-unpack entity JSONC files (VpkEntities format) to Desktop\<vpkName>\ when enabled
+                if (AutoUnpackDesktopCheck.IsChecked == true)
+                {
+                    _ = UnpackEntitiesToDesktopInternalAsync(resolved, manualTrigger: false);
                 }
             }
             else
@@ -4369,6 +4380,126 @@ public partial class MainWindow : Window
         if (BtnQueryWorkshopAuthor is not null)
         {
             BtnQueryWorkshopAuthor.IsEnabled = true;
+        }
+    }
+
+    private void AutoUnpackDesktopCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (suppressSync || !IsLoaded)
+        {
+            return;
+        }
+
+        settings.AutoUnpackEntitiesToDesktop = AutoUnpackDesktopCheck.IsChecked == true;
+        settings.Save();
+    }
+
+    private void CancelDesktopUnpack()
+    {
+        var old = unpackDesktopCts;
+        unpackDesktopCts = null;
+        if (old is not null)
+        {
+            try { old.Cancel(); } catch { }
+            old.Dispose();
+        }
+
+        if (BtnUnpackDesktopNow is not null)
+        {
+            BtnUnpackDesktopNow.IsEnabled = true;
+        }
+    }
+
+    private async void UnpackEntitiesToDesktop_Click(object sender, RoutedEventArgs e)
+    {
+        if (!loadedIsVpk || string.IsNullOrWhiteSpace(loadedPath) || !File.Exists(loadedPath))
+        {
+            ThemedDialog.Show(this, "请先选择或拖入一张 VPK 地图文件。", "未加载地图", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        await UnpackEntitiesToDesktopInternalAsync(loadedPath, manualTrigger: true);
+    }
+
+    private void OpenUnpackDir_Click(object sender, RoutedEventArgs e)
+    {
+        var target = lastUnpackedDesktopDir;
+        if (string.IsNullOrWhiteSpace(target) && loadedIsVpk && !string.IsNullOrWhiteSpace(loadedPath))
+        {
+            target = EntityUnpacker.GetDesktopOutputDirectory(loadedPath);
+        }
+
+        if (!string.IsNullOrWhiteSpace(target) && Directory.Exists(target))
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{target}\"") { UseShellExecute = true });
+        }
+        else
+        {
+            ThemedDialog.Show(this, "桌面上尚无当前地图的解包目录，请先加载地图或点击「立即解包」。", "目录不存在", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
+
+    private async Task UnpackEntitiesToDesktopInternalAsync(string vpkPath, bool manualTrigger)
+    {
+        CancelDesktopUnpack();
+
+        var cts = new CancellationTokenSource();
+        unpackDesktopCts = cts;
+        var token = cts.Token;
+
+        if (BtnUnpackDesktopNow is not null)
+        {
+            BtnUnpackDesktopNow.IsEnabled = false;
+        }
+
+        var vpkFileName = Path.GetFileName(vpkPath);
+        AppendLog($"正在解包实体至桌面: {vpkFileName} ...");
+
+        try
+        {
+            var res = await EntityUnpacker.UnpackToDirectoryAsync(
+                vpkPath,
+                outputRoot: null,
+                log: msg => Dispatcher.InvokeAsync(() => AppendLog(msg)),
+                ct: token);
+
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            lastUnpackedDesktopDir = res.OutputDirectory;
+            var action = manualTrigger ? "已解包" : "已自动解包";
+            AppendLog($"√ {action}实体至桌面: {res.OutputDirectory}（{res.MapPackages} 个地图包 / {res.LumpCount} 个实体块 / {res.EntityCount} 个实体）");
+            SetStatus($"实体已解包至桌面 ({Path.GetFileName(res.OutputDirectory)})", StatusKind.Success);
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelled because user switched to another map or closed window
+        }
+        catch (Exception ex)
+        {
+            if (!token.IsCancellationRequested)
+            {
+                AppendLog($"× 解包实体至桌面失败: {ex.Message}");
+                if (manualTrigger)
+                {
+                    ThemedDialog.Show(this, $"解包地图实体失败:\n{ex.Message}", "解包失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(unpackDesktopCts, cts))
+            {
+                unpackDesktopCts = null;
+                if (BtnUnpackDesktopNow is not null)
+                {
+                    BtnUnpackDesktopNow.IsEnabled = true;
+                }
+            }
+
+            cts.Dispose();
         }
     }
 
