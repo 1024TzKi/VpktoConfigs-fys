@@ -389,16 +389,14 @@ internal static class CliRunner
         }
         else
         {
-            var settings = AppSettings.Load();
-            var repo = ResolveRepo(options, settings);
-            outPath = repo is not null && RepoWriter.HasEntWatchDirectory(repo)
-                ? Path.Combine(repo, "sharp", "configs", "entWatches", map + ".jsonc")
-                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), map + ".jsonc");
+            outPath = RepoWriter.GetEntWatchDesktopPath(map);
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outPath))!);
         File.WriteAllText(outPath, jsonc.Replace("\r\n", "\n"), new System.Text.UTF8Encoding(false));
-        Console.WriteLine($"已生成 EntWatch v28 配置: {outPath}");
+        Console.WriteLine(options.Output is null
+            ? $"已生成 EntWatch v28 配置到桌面（不写入仓库）: {outPath}"
+            : $"已生成 EntWatch v28 配置: {outPath}");
         return p0 > 0 ? 2 : 0;
     }
 
@@ -492,14 +490,14 @@ internal static class CliRunner
     private static void Usage()
     {
         Console.WriteLine("""
-            VpkToConfigs v2.2 (GUI + CLI)
+            VpkToConfigs v2.2.1 (GUI + CLI)
             直接双击运行启动图形界面；或传入命令行参数进入 CLI 模式：
 
             Usage: VpkToConfigs.exe <file.jsonc | xxx_dir.vpk | folder> [output] [options]
 
               --cli                      强制使用命令行模式
               --bosses                   从 VPK 智能提取 Boss 配置并输出 bosses/<map>.jsonc（支持 --dry）
-              --entwatch                 从 VPK 智能提取 EntWatch v28 神器配置（支持 --dry）
+              --entwatch                 从 VPK 智能提取 EntWatch v28 神器配置并生成到桌面（不写入仓库，支持 --dry）
               --audit-entwatch <jsonc>   按 v28 CI 规范校验指定神器配置（若同时传入 VPK 则交叉核验实体）
               --provider <name>          auto (default) | bing | youdao | baidu | tencent | mymemory | openai
               --appid <id>        baidu appid (env BAIDU_APPID)

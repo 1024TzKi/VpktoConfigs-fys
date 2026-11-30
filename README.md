@@ -1,4 +1,4 @@
-# VpkToConfigs v2.2
+# VpkToConfigs v2.2.1
 
 **CS2 ZE（FYS 格式）地图文本提取、多引擎翻译、配置可视化编辑与 GitHub PR 一键提交工具（WPF GUI + CLI 双模式）**
 
@@ -39,7 +39,7 @@
 | **地图配置** | 完整覆盖 `map-configs/<map>.cfg` 全部 31 项 ConVar（分类、说明、范围、默认值）、筛选与搜索、导入已有 `.cfg`、右侧实时预览 v26 格式、保存默认项与自动/手动写入 |
 | **奖励配置** | 独立编辑 `rewards/<map>.jsonc`，支持 1..N 关卡数增减、逐关编辑 6 项数值、第 1 关同步全部关卡、右侧实时预览 |
 | **Boss 配置** | 独立编辑 `bosses/<map>.jsonc`，支持 **⚡ 从 VPK 智能提取 Boss**（经 284 张官服地图验证的 v3 实体图算法，同时存在真 `backup` 与 `mass` 时优先 `backup + counter + reverse`，否则自动计算 `mass`）、**🔍 对照 VPK 校验现有配置**（自动揪出拼写错、板块填错、方向反、失效 HammerID）、**一键转 Monster** 与 `Proxy` 脚本预警 |
-| **神器配置** | 独立编辑 `entWatches/<map>.jsonc`（EntWatch v28），支持 **⚡ 从 VPK 智能提取神器**（自动识别武器 `slot`/`team`/`triggers`/`hitboxes`/`measure`/`container`、按钮/`game_ui`/`relay`/`breakable` 技能及冷却与次数）、**🔍 严格 CI + VPK 交叉校验**（逐行缩进/字段白名单/模式冲突/阵营过滤器/静态 `count > 1`/未登记武器检查）、导入编辑与 UTF-8 无 BOM 纯 LF 导出 |
+| **神器配置** | 独立编辑 EntWatch v28 神器配置（**生成到本地桌面 `<map>.jsonc`，不加入当前配置仓库**），支持 **⚡ 从 VPK 智能提取神器**（自动识别武器 `slot`/`team`/`triggers`/`hitboxes`/`measure`/`container`、按钮/`game_ui`/`relay`/`breakable` 技能及冷却与次数）、**🔍 严格 CI + VPK 交叉校验**（逐行缩进/字段白名单/模式冲突/阵营过滤器/静态 `count > 1`/未登记武器检查）、导入编辑与 UTF-8 无 BOM 纯 LF 导出 |
 | **预定参数** | 可视化编辑 `maps.json` 预定参数条目（`Admin`、`CertainTimes`、`Cooldown`、`Nomination`、`Price`、`RequiredOnline`、`RequiredPlayers`）并实时预览 |
 | **GitHub / PR** | PAT 加密登录、自动识别 `origin`/`upstream` 与当前分支、一键「切回主分支」/「同步上游」、查看变更文件与 `git diff`、支持「丢弃选中改动」（带二次确认）、基于干净上游基线隔离建分支并一键推送创建/更新 PR |
 | **翻译引擎与设置** | 配置默认翻译引擎、目标语言、请求间隔、网络代理（含连通性测试）、Git 环境检测与安装、Fork 并克隆远端配置仓库、各引擎 API 凭据及本地翻译缓存管理 |
@@ -91,7 +91,7 @@ VpkToConfigs.exe "path\to\workshop_map_dir" --dry --quiet
 # 仅智能提取 Boss 配置（--dry 试运行）
 VpkToConfigs.exe "path\to\map_dir.vpk" --cli --bosses --dry
 
-# 仅智能提取 EntWatch v28 神器配置（--dry 试运行）
+# 仅智能提取 EntWatch v28 神器配置并生成到本地桌面（不写入仓库；--dry 试运行）
 VpkToConfigs.exe "path\to\map_dir.vpk" --cli --entwatch --dry
 
 # 严格按 v28 CI 规范校验已有神器配置（传入 VPK 时自动交叉校验实体）

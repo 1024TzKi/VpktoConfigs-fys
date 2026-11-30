@@ -41,8 +41,7 @@ internal sealed class ExistingMapConfigs
                           || TranslationsRoot is not null
                           || MapsEntry is not null
                           || Authors is not null
-                          || HasBosses
-                          || HasEntWatch;
+                          || HasBosses;
 }
 
 internal static class RepoReader

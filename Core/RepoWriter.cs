@@ -841,13 +841,20 @@ internal static class RepoWriter
     public static string BuildEntWatch(IReadOnlyList<EntWatchItemRow> items, string? existingHeader = null)
         => EntWatchExtractor.BuildJsonc(items, existingHeader);
 
-    public static bool HasEntWatchDirectory(string? repo)
-        => !string.IsNullOrWhiteSpace(repo) && Directory.Exists(Path.Combine(repo, "sharp", "configs", "entWatches"));
-
-    public static void WriteEntWatch(string repo, string map, IReadOnlyList<EntWatchItemRow> items, string? existingHeader = null, Action<string>? log = null)
+    public static string GetEntWatchDesktopPath(string? map)
     {
-        var path = Path.Combine(repo, "sharp", "configs", "entWatches", map.ToLowerInvariant() + ".jsonc");
-        WriteFileInPlace(repo, path, BuildEntWatch(items, existingHeader), log);
+        var fileName = string.IsNullOrWhiteSpace(map) ? "entwatch.jsonc" : map.Trim().ToLowerInvariant() + ".jsonc";
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), fileName);
+    }
+
+    public static string WriteEntWatchToDesktop(string? map, IReadOnlyList<EntWatchItemRow> items, string? existingHeader = null, Action<string>? log = null)
+    {
+        var path = GetEntWatchDesktopPath(map);
+        var existed = File.Exists(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, Normalize(BuildEntWatch(items, existingHeader)), new UTF8Encoding(false));
+        log?.Invoke(existed ? $"  √ 更新桌面 EntWatch 配置: {path}" : $"  √ 生成 EntWatch 配置到桌面: {path}");
+        return path;
     }
 
     private static string Normalize(string content) => content.Replace("\r\n", "\n");

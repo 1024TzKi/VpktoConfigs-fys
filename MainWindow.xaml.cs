@@ -132,7 +132,7 @@ public partial class MainWindow : Window
             SaveWindowBounds();
         };
 
-        AppendLog("VpkToConfigs v2.0 已就绪。拖入 *_dir.vpk、创意工坊文件夹 或 .jsonc 即可开始。");
+        AppendLog("VpkToConfigs v2.2.1 已就绪。拖入 *_dir.vpk、创意工坊文件夹 或 .jsonc 即可开始。");
 
         if (!string.IsNullOrWhiteSpace(initialPath))
         {
@@ -703,17 +703,16 @@ public partial class MainWindow : Window
                 savedLabels.Add($"bosses/{map}.jsonc");
             }
 
-            if (kinds.Contains(AutoSaveKind.EntWatch) && validRepo && RepoWriter.HasEntWatchDirectory(repo) && entWatchItems.Count > 0)
+            if (kinds.Contains(AutoSaveKind.EntWatch) && !string.IsNullOrWhiteSpace(map) && entWatchItems.Count > 0)
             {
                 var snapshot = entWatchItems.ToList();
                 var ciErrs = EntWatchExtractor.ValidateJsonc(EntWatchExtractor.BuildJsonc(snapshot, activeEntWatchHeader))
                     .Count(x => x.Severity == "P0");
                 if (ciErrs == 0)
                 {
-                    RepoWriter.WriteEntWatch(repo, map, snapshot, activeEntWatchHeader, AppendLog);
-                    hasExistingEntWatch = true;
+                    var desktopPath = RepoWriter.WriteEntWatchToDesktop(map, snapshot, activeEntWatchHeader, AppendLog);
                     UpdateEntWatchPreview();
-                    savedLabels.Add($"entWatches/{map.ToLowerInvariant()}.jsonc");
+                    savedLabels.Add($"桌面/{Path.GetFileName(desktopPath)}");
                 }
             }
 
@@ -2266,15 +2265,15 @@ public partial class MainWindow : Window
         if (EntWatchPreviewBox is null) return;
 
         var map = MapNameBox?.Text?.Trim()?.ToLowerInvariant();
-        var repo = RepoPathBox?.Text?.Trim();
-        var hasEwDir = RepoWriter.HasEntWatchDirectory(repo);
-        var sourceTag = hasExistingEntWatch
-            ? "（仓库现有）"
-            : hasEwDir ? "（新建 v28 配置）" : "（独立导出模式）";
+        var desktopPath = RepoWriter.GetEntWatchDesktopPath(map);
+        var existsOnDesktop = !string.IsNullOrWhiteSpace(map) && File.Exists(desktopPath);
+        var sourceTag = existsOnDesktop
+            ? "（桌面已存在 — 直接更新 · 不加入仓库）"
+            : "（生成到本地桌面 · 不加入仓库）";
 
         EntWatchPreviewTitle.Text = string.IsNullOrWhiteSpace(map)
-            ? "entWatches/<map>.jsonc 实时预览 (v28)"
-            : $"entWatches/{map}.jsonc {sourceTag}";
+            ? "桌面/<map>.jsonc 实时预览 (v28 · 不写入仓库)"
+            : $"桌面/{map}.jsonc {sourceTag}";
 
         var hmCnt = entWatchItems.Count(x => x.Team == 3);
         var zmCnt = entWatchItems.Count(x => x.Team == 2);
@@ -2396,15 +2395,24 @@ public partial class MainWindow : Window
             }
 
             LoadEntWatchToUi(res.Items);
-            ScheduleAutoSave(AutoSaveKind.EntWatch);
 
+            var effectiveMap = string.IsNullOrWhiteSpace(MapNameBox.Text)
+                ? res.MapName.ToLowerInvariant()
+                : MapNameBox.Text.Trim().ToLowerInvariant();
             var p0 = res.ValidationIssues.Count(i => i.Severity == "P0");
             var summary = $"已提取 {res.MapName}: {res.Items.Count} 把神器 / {res.Items.Sum(x => x.Abilities.Count)} 条技能 · CI 错误={p0}";
+            if (p0 == 0)
+            {
+                pendingAutoSaves.Remove(AutoSaveKind.EntWatch);
+                var desktopPath = RepoWriter.WriteEntWatchToDesktop(effectiveMap, res.Items, activeEntWatchHeader, AppendLog);
+                UpdateEntWatchPreview();
+                summary += $" · 已生成到桌面: {Path.GetFileName(desktopPath)}";
+            }
             if (res.HasPointScript) summary += " · 含 point_script（请复核脚本 CD）";
             EntWatchHintText.Text = summary;
             AppendLog("⚡ " + summary);
             ProgressText.Text = summary;
-            SetStatus("神器提取完成", p0 == 0 ? StatusKind.Success : StatusKind.Warning);
+            SetStatus(p0 == 0 ? $"神器已生成到桌面 ({effectiveMap}.jsonc)" : "神器提取完成（存在 CI 错误未自动落盘）", p0 == 0 ? StatusKind.Success : StatusKind.Warning);
         }
         catch (Exception ex)
         {
@@ -2557,51 +2565,67 @@ public partial class MainWindow : Window
         }
 
         var map = MapNameBox.Text.Trim().ToLowerInvariant();
-        var repo = RepoPathBox.Text.Trim();
-
-        if (!string.IsNullOrWhiteSpace(map) && RepoWriter.IsValid(repo) && RepoWriter.HasEntWatchDirectory(repo))
+        pendingAutoSaves.Remove(AutoSaveKind.EntWatch);
+        SetBusy(true, "正在生成 EntWatch 配置到桌面...");
+        try
         {
-            pendingAutoSaves.Remove(AutoSaveKind.EntWatch);
-            SetBusy(true, "正在写入 entWatches...");
-            try
-            {
-                await Task.Run(() => RepoWriter.WriteEntWatch(
-                    repo,
-                    map,
-                    snapshot,
-                    activeEntWatchHeader,
-                    msg => Dispatcher.InvokeAsync(() => AppendLog(msg))));
+            var desktopPath = await Task.Run(() => RepoWriter.WriteEntWatchToDesktop(
+                map,
+                snapshot,
+                activeEntWatchHeader,
+                msg => Dispatcher.InvokeAsync(() => AppendLog(msg))));
 
-                hasExistingEntWatch = true;
-                UpdateEntWatchPreview();
-                SetStatus($"已更新 entWatches/{map}.jsonc", StatusKind.Success);
-            }
-            catch (Exception ex)
-            {
-                AppendLog($"× 写入 entWatches 失败: {ex.Message}");
-                SetStatus("写入失败", StatusKind.Error);
-                ThemedDialog.Show(this, $"写入 entWatches 失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-            finally
-            {
-                SetBusy(false);
-            }
+            UpdateEntWatchPreview();
+            EntWatchHintText.Text = $"✔ 已生成到本地桌面（不加入仓库）: {desktopPath}";
+            SetStatus($"已生成到桌面: {Path.GetFileName(desktopPath)}", StatusKind.Success);
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"× 生成桌面 EntWatch 配置失败: {ex.Message}");
+            SetStatus("生成失败", StatusKind.Error);
+            ThemedDialog.Show(this, $"生成到桌面失败:\n{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
 
-            return;
+    private async void SaveAsEntWatch_Click(object sender, RoutedEventArgs e)
+    {
+        if (isBusy) return;
+        CommitEntWatchGrids();
+        UpdateEntWatchPreview();
+
+        var snapshot = entWatchItems.ToList();
+        var jsonc = EntWatchExtractor.BuildJsonc(snapshot, activeEntWatchHeader);
+        var p0Issues = EntWatchExtractor.ValidateJsonc(jsonc).Where(i => i.Severity == "P0").ToList();
+        if (p0Issues.Count > 0)
+        {
+            var ans = ThemedDialog.Show(
+                this,
+                $"当前配置存在 {p0Issues.Count} 项 P0 CI/运行期错误，例如：\n• {p0Issues[0].Subject}: {p0Issues[0].Detail}\n\n确定仍要继续另存为吗？",
+                "存在 CI 校验错误",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (ans != MessageBoxResult.Yes) return;
         }
 
+        var map = MapNameBox.Text.Trim().ToLowerInvariant();
         var dialog = new SaveFileDialog
         {
-            Title = "保存 EntWatch v28 配置文件",
+            Title = "另存为 EntWatch v28 配置文件",
             Filter = "JSONC 文件 (*.jsonc)|*.jsonc|所有文件 (*.*)|*.*",
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
             FileName = string.IsNullOrWhiteSpace(map) ? "entwatch.jsonc" : map + ".jsonc",
         };
 
         if (dialog.ShowDialog(this) == true)
         {
             await File.WriteAllTextAsync(dialog.FileName, jsonc.Replace("\r\n", "\n"), new System.Text.UTF8Encoding(false));
-            AppendLog($"√ 已保存 EntWatch v28 配置到 {dialog.FileName}");
-            SetStatus("EntWatch 已保存", StatusKind.Success);
+            EntWatchHintText.Text = $"✔ 已另存为: {dialog.FileName}";
+            AppendLog($"√ 已另存 EntWatch v28 配置到 {dialog.FileName}");
+            SetStatus("EntWatch 已另存", StatusKind.Success);
         }
     }
 
