@@ -39,6 +39,8 @@ public partial class MainWindow : Window
     private GitRepoInfo? currentGitRepo;
     private string? activeGitHubToken;
     private string? lastPrUrl;
+    private string? lastAutoPrTitleAction;
+    private string? lastAutoPrTitleMap;
 
     private string? currentWorkshopFolder;
     private string? loadedPath;
@@ -137,7 +139,7 @@ public partial class MainWindow : Window
             SaveWindowBounds();
         };
 
-        AppendLog("VpkToConfigs v2.2.9 已就绪。拖入 *_dir.vpk、创意工坊文件夹 或 .jsonc 即可开始。");
+        AppendLog("VpkToConfigs v2.2.10 已就绪。拖入 *_dir.vpk、创意工坊文件夹 或 .jsonc 即可开始。");
 
         if (!string.IsNullOrWhiteSpace(initialPath))
         {
@@ -5681,7 +5683,7 @@ public partial class MainWindow : Window
         }
 
         var actionTitle = BuildPrActionTitle(selected);
-        var fullTitle = string.IsNullOrWhiteSpace(map) ? actionTitle : $"{actionTitle}: {map}";
+        var mapTitle = map ?? string.Empty;
         var now = DateTime.Now;
 
         if (overwriteExistingTitleAndBody || string.IsNullOrWhiteSpace(PrBranchBox.Text))
@@ -5691,19 +5693,32 @@ public partial class MainWindow : Window
 
         if (overwriteExistingTitleAndBody || string.IsNullOrWhiteSpace(PrCommitMsgBox.Text))
         {
-            PrCommitMsgBox.Text = !string.IsNullOrWhiteSpace(map)
-                ? $"{map} {now:yyyy-MM-dd HH:mm}"
+            PrCommitMsgBox.Text = !string.IsNullOrWhiteSpace(mapTitle)
+                ? $"{mapTitle} {now:yyyy-MM-dd HH:mm}"
                 : $"update {now:yyyy-MM-dd HH:mm}";
         }
 
-        if (overwriteExistingTitleAndBody || string.IsNullOrWhiteSpace(PrTitleBox.Text))
+        var currentAction = PrTitleActionBox.Text.Trim();
+        if (overwriteExistingTitleAndBody
+            || string.IsNullOrWhiteSpace(currentAction)
+            || (lastAutoPrTitleAction is not null && string.Equals(currentAction, lastAutoPrTitleAction, StringComparison.Ordinal)))
         {
-            PrTitleBox.Text = fullTitle;
+            PrTitleActionBox.Text = actionTitle;
+            lastAutoPrTitleAction = actionTitle;
+        }
+
+        var currentMap = PrTitleMapBox.Text.Trim();
+        if (overwriteExistingTitleAndBody
+            || string.IsNullOrWhiteSpace(currentMap)
+            || (lastAutoPrTitleMap is not null && string.Equals(currentMap, lastAutoPrTitleMap, StringComparison.Ordinal)))
+        {
+            PrTitleMapBox.Text = mapTitle;
+            lastAutoPrTitleMap = mapTitle;
         }
 
         if ((overwriteExistingTitleAndBody && !preserveExistingBody) || string.IsNullOrWhiteSpace(PrBodyBox.Text))
         {
-            PrBodyBox.Text = BuildPrBodyFromTemplate(map);
+            PrBodyBox.Text = BuildPrBodyFromTemplate(mapTitle);
         }
     }
 
@@ -5802,8 +5817,37 @@ public partial class MainWindow : Window
         }
     }
 
-    private static string BuildPrActionTitle(IReadOnlyList<GitChangedFile> files)
+    internal static bool IsAddedGitStatus(string? statusCode)
     {
+        var code = (statusCode ?? string.Empty).Trim();
+        return code is "??" or "A" or "AM"
+            || (code.StartsWith("A", StringComparison.Ordinal) && !code.Contains('D', StringComparison.Ordinal));
+    }
+
+    internal static string ComposePrTitle(string? actionPart, string? mapPart)
+    {
+        var action = (actionPart ?? string.Empty).Trim();
+        var map = (mapPart ?? string.Empty).Trim();
+
+        if (string.IsNullOrWhiteSpace(action))
+        {
+            return map;
+        }
+
+        if (string.IsNullOrWhiteSpace(map))
+        {
+            return action;
+        }
+
+        var normalizedAction = action.TrimEnd(':', '：').TrimEnd();
+        return string.IsNullOrWhiteSpace(normalizedAction)
+            ? map
+            : $"{normalizedAction}: {map}";
+    }
+
+    internal static string BuildPrActionTitle(IReadOnlyList<GitChangedFile> files)
+    {
+        var hasAddedMapConfig = false;
         var hasCfg = false;
         var hasRewards = false;
         var hasTranslations = false;
@@ -5815,9 +5859,15 @@ public partial class MainWindow : Window
             var path = file.RelativePath.Replace('\\', '/').ToLowerInvariant();
             var fileName = Path.GetFileName(path);
 
-            if (path.Contains("/map-configs/", StringComparison.Ordinal)
-                || path.StartsWith("map-configs/", StringComparison.Ordinal)
-                || path.EndsWith(".cfg", StringComparison.Ordinal))
+            var isMapConfigDir = path.Contains("/map-configs/", StringComparison.Ordinal)
+                || path.StartsWith("map-configs/", StringComparison.Ordinal);
+
+            if (isMapConfigDir && path.EndsWith(".cfg", StringComparison.Ordinal) && IsAddedGitStatus(file.StatusCode))
+            {
+                hasAddedMapConfig = true;
+            }
+
+            if (isMapConfigDir || path.EndsWith(".cfg", StringComparison.Ordinal))
             {
                 hasCfg = true;
             }
@@ -5839,6 +5889,11 @@ public partial class MainWindow : Window
             }
         }
 
+        if (hasAddedMapConfig)
+        {
+            return "新增地图";
+        }
+
         var labels = new List<string>();
         if (hasCfg) labels.Add("参数");
         if (hasRewards) labels.Add("奖励");
@@ -5851,15 +5906,19 @@ public partial class MainWindow : Window
             : "修改地图" + string.Join("/", labels);
     }
 
-    private static string? InferMapNameFromChanges(IReadOnlyList<GitChangedFile> files)
+    internal static string? InferMapNameFromChanges(IReadOnlyList<GitChangedFile> files)
     {
         foreach (var file in files)
         {
             var path = file.RelativePath.Replace('\\', '/').ToLowerInvariant();
             if (path.Contains("/map-configs/", StringComparison.Ordinal)
+                || path.StartsWith("map-configs/", StringComparison.Ordinal)
                 || path.Contains("/rewards/", StringComparison.Ordinal)
+                || path.StartsWith("rewards/", StringComparison.Ordinal)
                 || path.Contains("/translations/", StringComparison.Ordinal)
-                || path.Contains("/bosses/", StringComparison.Ordinal))
+                || path.StartsWith("translations/", StringComparison.Ordinal)
+                || path.Contains("/bosses/", StringComparison.Ordinal)
+                || path.StartsWith("bosses/", StringComparison.Ordinal))
             {
                 return Path.GetFileNameWithoutExtension(file.RelativePath);
             }
@@ -6009,7 +6068,9 @@ public partial class MainWindow : Window
         var baseBranch = string.IsNullOrWhiteSpace(GhBaseBranchBox.Text) ? "master" : GhBaseBranchBox.Text.Trim();
         var targetBranch = PrBranchBox.Text.Trim();
         var commitMsg = PrCommitMsgBox.Text.Trim();
-        var prTitle = PrTitleBox.Text.Trim();
+        var prTitleAction = PrTitleActionBox.Text.Trim();
+        var prTitleMap = PrTitleMapBox.Text.Trim();
+        var prTitle = ComposePrTitle(prTitleAction, prTitleMap);
         var prBody = PrBodyBox.Text;
 
         var selectedFiles = gitChanges.Where(f => f.IsSelected).Select(f => f.RelativePath).ToList();
@@ -6019,9 +6080,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(targetBranch) || string.IsNullOrWhiteSpace(commitMsg) || string.IsNullOrWhiteSpace(prTitle))
+        if (string.IsNullOrWhiteSpace(targetBranch) || string.IsNullOrWhiteSpace(commitMsg) || string.IsNullOrWhiteSpace(prTitleAction))
         {
-            ThemedDialog.Show(this, "请填写推送分支名、Commit 信息和 PR 标题。", "信息不完整", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ThemedDialog.Show(this, "请填写推送分支名、Commit 信息和 PR 标题（操作类型）。", "信息不完整", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 

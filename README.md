@@ -1,4 +1,4 @@
-# VpkToConfigs v2.2.9
+# VpkToConfigs v2.2.10
 
 **CS2 ZE（FYS 格式）地图文本提取、多引擎翻译、配置可视化编辑与 GitHub PR 一键提交工具（WPF GUI + CLI 双模式）**
 
@@ -21,7 +21,7 @@
   - 支持 Personal Access Token 登录（通过 Windows DPAPI 本机加密保存，不落盘明文）。
   - 支持在设置页一键安装 Git（`winget` / 官方 64 位安装包）以及一键 **Fork 并克隆远端仓库**（默认 `https://github.com/fyscs/cs2`，自动配置 `origin` 与 `upstream` 并识别 `2001` 目录）。
   - 支持**启动时自动同步上游仓库到最新**（默认开启，安全 fast-forward 更新本地主分支，不覆盖本地未提交修改），并可在「GitHub / PR」页随时手动一键「同步上游」。
-  - 提交 PR 时自动同步 `upstream/<目标分支>` 干净基线，**自动剥离旧分支历史提交**并仅提交本次勾选的文件；自动按修改类别生成 PR 标题（如 `修改地图参数/奖励: <map>`）与仓库 `.github/pull_request_template.md` 模板正文；推送完成后自动切回主分支。
+  - 提交 PR 时自动同步 `upstream/<目标分支>` 干净基线，**自动剥离旧分支历史提交**并仅提交本次勾选的文件；PR 标题拆分为「操作类型」与「地图名称」两个独立输入框（提交时自动拼接为 `操作类型: 地图名称`），当检测到新增 `map-configs` 配置时自动设为 `新增地图`，其余按修改类别生成（如 `修改地图参数/奖励`），并自动填充仓库 `.github/pull_request_template.md` 模板正文；推送完成后自动切回主分支。
 - **统一网络代理支持**
   - 支持跟随系统代理 / 直连 / 自定义 `http`、`https`、`socks5` 代理，内置 GitHub API 与 Bing 翻译连通性测试，统一作用于翻译引擎、GitHub API、Git 命令行以及 Git 安装包下载。
 - **便携配置与动态主题**
