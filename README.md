@@ -1,4 +1,4 @@
-# VpkToConfigs v2.2.10
+# VpkToConfigs v2.2.12
 
 **CS2 ZE（FYS 格式）地图文本提取、多引擎翻译、配置可视化编辑与 GitHub PR 一键提交工具（WPF GUI + CLI 双模式）**
 

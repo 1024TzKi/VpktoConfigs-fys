@@ -537,7 +537,7 @@ internal static class CliRunner
     private static void Usage()
     {
         Console.WriteLine("""
-            VpkToConfigs v2.2.10 (GUI + CLI)
+            VpkToConfigs v2.2.12 (GUI + CLI)
             直接双击运行启动图形界面；或传入命令行参数进入 CLI 模式：
 
             Usage: VpkToConfigs.exe <file.jsonc | xxx_dir.vpk | folder> [output] [options]

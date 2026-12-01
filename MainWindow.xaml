@@ -1,7 +1,8 @@
 <Window x:Class="VpkToConfigs.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="VpkToConfigs v2.2.10 - CS2 ZE 地图翻译与配置生成工具"
+        xmlns:local="clr-namespace:VpkToConfigs"
+        Title="VpkToConfigs v2.2.12 - CS2 ZE 地图翻译与配置生成工具"
         Icon="pack://application:,,,/avatar.ico"
         Width="1160" Height="760"
         MinWidth="920" MinHeight="620"
@@ -30,7 +31,7 @@
                 <Image Source="pack://application:,,,/avatar.ico" Width="28" Height="28" Margin="0,0,10,0"/>
                 <TextBlock Text="VpkToConfigs" FontSize="19" FontWeight="Bold" VerticalAlignment="Center"/>
                 <Border Background="{DynamicResource AccentPrimary}" CornerRadius="5" Padding="7,2" Margin="10,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="v2.2.10 GUI" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextOnAccent}"/>
+                    <TextBlock Text="v2.2.12 GUI" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextOnAccent}"/>
                 </Border>
                 <TextBlock Text="FYS格式下的地图文本/地图配置的生成与写入"
                            Foreground="{DynamicResource TextSecondary}" FontSize="12.5"
@@ -542,6 +543,8 @@
                                           MinRowHeight="44"
                                           FontSize="13"
                                           ScrollViewer.CanContentScroll="False"
+                                          SelectionChanged="MapCfgGrid_SelectionChanged"
+                                          PreviewMouseLeftButtonDown="PreviewLinkedGrid_PreviewMouseLeftButtonDown"
                                           CellEditEnding="MapCfgGrid_CellEditEnding">
                                     <DataGrid.RowStyle>
                                         <Style TargetType="DataGridRow">
@@ -691,6 +694,8 @@
                                          FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
                                          FontSize="11.5"
                                          Padding="10,8"/>
+                                <local:PreviewHighlightOverlay Grid.Row="1" x:Name="MapCfgPreviewOverlay"
+                                                               Target="{Binding ElementName=MapCfgPreviewBox}"/>
                             </Grid>
                         </Border>
                     </Grid>
@@ -762,6 +767,8 @@
                                           MinRowHeight="44"
                                           FontSize="13"
                                           ScrollViewer.CanContentScroll="False"
+                                          SelectionChanged="RewardsGrid_SelectionChanged"
+                                          PreviewMouseLeftButtonDown="PreviewLinkedGrid_PreviewMouseLeftButtonDown"
                                           CellEditEnding="RewardsGrid_CellEditEnding">
                                     <DataGrid.ColumnHeaderStyle>
                                         <Style TargetType="DataGridColumnHeader">
@@ -925,6 +932,8 @@
                                          FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
                                          FontSize="12"
                                          Padding="10,8"/>
+                                <local:PreviewHighlightOverlay Grid.Row="1" x:Name="RewardsPreviewOverlay"
+                                                               Target="{Binding ElementName=RewardsPreviewBox}"/>
                             </Grid>
                         </Border>
                     </Grid>
@@ -1006,7 +1015,7 @@
                         </Grid.ColumnDefinitions>
 
                         <Border Grid.Column="0" Style="{DynamicResource CardBorder}" Padding="12">
-                            <TabControl x:Name="BossSubTabs" Padding="0,8,0,0">
+                            <TabControl x:Name="BossSubTabs" Padding="0,8,0,0" SelectionChanged="BossSubTabs_SelectionChanged">
                                 <TabItem Header="Counters (MathCounter)">
                                     <DataGrid x:Name="BossCountersGrid"
                                               AutoGenerateColumns="False"
@@ -1020,6 +1029,8 @@
                                               ColumnHeaderStyle="{StaticResource InlineEditorColumnHeader}"
                                               RowStyle="{StaticResource InlineEditorRow}"
                                               CellStyle="{StaticResource InlineEditorCell}"
+                                              SelectionChanged="BossCountersGrid_SelectionChanged"
+                                              PreviewMouseLeftButtonDown="PreviewLinkedGrid_PreviewMouseLeftButtonDown"
                                               CellEditEnding="BossGrid_CellEditEnding">
                                         <DataGrid.Columns>
                                             <DataGridTemplateColumn Header="显示名" Width="1.05*" MinWidth="86">
@@ -1120,6 +1131,8 @@
                                               ColumnHeaderStyle="{StaticResource InlineEditorColumnHeader}"
                                               RowStyle="{StaticResource InlineEditorRow}"
                                               CellStyle="{StaticResource InlineEditorCell}"
+                                              SelectionChanged="BossBreakablesGrid_SelectionChanged"
+                                              PreviewMouseLeftButtonDown="PreviewLinkedGrid_PreviewMouseLeftButtonDown"
                                               CellEditEnding="BossGrid_CellEditEnding">
                                         <DataGrid.Columns>
                                             <DataGridTemplateColumn Header="显示名 display" Width="1.15*" MinWidth="100">
@@ -1184,6 +1197,8 @@
                                               ColumnHeaderStyle="{StaticResource InlineEditorColumnHeader}"
                                               RowStyle="{StaticResource InlineEditorRow}"
                                               CellStyle="{StaticResource InlineEditorCell}"
+                                              SelectionChanged="BossMonstersGrid_SelectionChanged"
+                                              PreviewMouseLeftButtonDown="PreviewLinkedGrid_PreviewMouseLeftButtonDown"
                                               CellEditEnding="BossGrid_CellEditEnding">
                                         <DataGrid.Columns>
                                             <DataGridTemplateColumn Header="显示名 display" Width="1*" MinWidth="160">
@@ -1232,6 +1247,8 @@
                                          FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
                                          FontSize="12"
                                          Padding="10,8"/>
+                                <local:PreviewHighlightOverlay Grid.Row="1" x:Name="BossesPreviewOverlay"
+                                                               Target="{Binding ElementName=BossesPreviewBox}"/>
                             </Grid>
                         </Border>
                     </Grid>
@@ -1345,6 +1362,7 @@
                                               RowStyle="{StaticResource InlineEditorRow}"
                                               CellStyle="{StaticResource InlineEditorCell}"
                                               SelectionChanged="EntWatchItemsGrid_SelectionChanged"
+                                              PreviewMouseLeftButtonDown="PreviewLinkedGrid_PreviewMouseLeftButtonDown"
                                               CellEditEnding="EntWatchGrid_CellEditEnding">
                                         <DataGrid.Columns>
                                             <DataGridTemplateColumn Header="名称 name" Width="1.2*" MinWidth="100">
@@ -1491,6 +1509,8 @@
                                               ColumnHeaderStyle="{StaticResource InlineEditorColumnHeader}"
                                               RowStyle="{StaticResource InlineEditorRow}"
                                               CellStyle="{StaticResource InlineEditorCell}"
+                                              SelectionChanged="EntWatchAbilitiesGrid_SelectionChanged"
+                                              PreviewMouseLeftButtonDown="PreviewLinkedGrid_PreviewMouseLeftButtonDown"
                                               CellEditEnding="EntWatchGrid_CellEditEnding">
                                         <DataGrid.Columns>
                                             <DataGridTemplateColumn Header="标签 tag" Width="1.0*" MinWidth="82">
@@ -1617,6 +1637,8 @@
                                          FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
                                          FontSize="12"
                                          Padding="10,8"/>
+                                <local:PreviewHighlightOverlay Grid.Row="1" x:Name="EntWatchPreviewOverlay"
+                                                               Target="{Binding ElementName=EntWatchPreviewBox}"/>
                             </Grid>
                         </Border>
                     </Grid>
@@ -1676,13 +1698,18 @@
 
                                 <TextBlock Grid.Row="0" Grid.ColumnSpan="2" Text="maps.json 地图预定参数" Style="{DynamicResource SectionTitle}"/>
 
-                                <TextBlock Grid.Row="1" Grid.Column="0" Text="冷却 cooldown (分钟)" Style="{DynamicResource FieldLabel}"/>
-                                <TextBox Grid.Row="1" Grid.Column="1" x:Name="MapsCooldownBox" Margin="0,0,0,8" TextChanged="MapsFieldChanged"/>
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="冷却 cooldown (分钟)" Style="{DynamicResource FieldLabel}"
+                                           Tag="cooldown" MouseLeftButtonDown="MapsControl_FocusOrClick" Cursor="Hand"/>
+                                <TextBox Grid.Row="1" Grid.Column="1" x:Name="MapsCooldownBox" Margin="0,0,0,8" Tag="cooldown"
+                                         TextChanged="MapsFieldChanged" GotKeyboardFocus="MapsControl_FocusOrClick" PreviewMouseLeftButtonDown="MapsControl_FocusOrClick"/>
 
-                                <TextBlock Grid.Row="2" Grid.Column="0" Text="价格 price" Style="{DynamicResource FieldLabel}"/>
-                                <TextBox Grid.Row="2" Grid.Column="1" x:Name="MapsPriceBox" Margin="0,0,0,8" TextChanged="MapsFieldChanged"/>
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="价格 price" Style="{DynamicResource FieldLabel}"
+                                           Tag="price" MouseLeftButtonDown="MapsControl_FocusOrClick" Cursor="Hand"/>
+                                <TextBox Grid.Row="2" Grid.Column="1" x:Name="MapsPriceBox" Margin="0,0,0,8" Tag="price"
+                                         TextChanged="MapsFieldChanged" GotKeyboardFocus="MapsControl_FocusOrClick" PreviewMouseLeftButtonDown="MapsControl_FocusOrClick"/>
 
-                                <TextBlock Grid.Row="3" Grid.Column="0" Text="时段 certainTimes" Style="{DynamicResource FieldLabel}"/>
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="时段 certainTimes" Style="{DynamicResource FieldLabel}"
+                                           Tag="certainTimes" MouseLeftButtonDown="MapsControl_FocusOrClick" Cursor="Hand"/>
                                 <Grid Grid.Row="3" Grid.Column="1" Margin="0,0,0,8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
@@ -1692,13 +1719,15 @@
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="起点" Style="{DynamicResource FieldLabel}" Margin="0,0,6,0"/>
-                                    <TextBox Grid.Column="1" x:Name="MapsCertainTimesStartBox" HorizontalContentAlignment="Center"
-                                             TextChanged="MapsFieldChanged"
+                                    <TextBlock Grid.Column="0" Text="起点" Style="{DynamicResource FieldLabel}" Margin="0,0,6,0"
+                                               Tag="certainTimes" MouseLeftButtonDown="MapsControl_FocusOrClick" Cursor="Hand"/>
+                                    <TextBox Grid.Column="1" x:Name="MapsCertainTimesStartBox" HorizontalContentAlignment="Center" Tag="certainTimes"
+                                             TextChanged="MapsFieldChanged" GotKeyboardFocus="MapsControl_FocusOrClick" PreviewMouseLeftButtonDown="MapsControl_FocusOrClick"
                                              ToolTip="开始小时（0~23），例如 起点 7 终点 23 生成 [7, 8, ..., 23]；留空或填 -1 表示不限时段"/>
-                                    <TextBlock Grid.Column="2" Text="终点" Style="{DynamicResource FieldLabel}" Margin="12,0,6,0"/>
-                                    <TextBox Grid.Column="3" x:Name="MapsCertainTimesEndBox" HorizontalContentAlignment="Center"
-                                             TextChanged="MapsFieldChanged"
+                                    <TextBlock Grid.Column="2" Text="终点" Style="{DynamicResource FieldLabel}" Margin="12,0,6,0"
+                                               Tag="certainTimes" MouseLeftButtonDown="MapsControl_FocusOrClick" Cursor="Hand"/>
+                                    <TextBox Grid.Column="3" x:Name="MapsCertainTimesEndBox" HorizontalContentAlignment="Center" Tag="certainTimes"
+                                             TextChanged="MapsFieldChanged" GotKeyboardFocus="MapsControl_FocusOrClick" PreviewMouseLeftButtonDown="MapsControl_FocusOrClick"
                                              ToolTip="结束小时（0~23），支持跨夜区间（如 起点 22 终点 6）；留空或填 -1 表示不限时段"/>
                                     <Button Grid.Column="4" Content="不限 (-1)" Padding="8,4" FontSize="11.5" Margin="10,0,0,0"
                                             Click="ClearMapsCertainTimes_Click" ToolTip="清空起止点，设为全天不限 [-1]"/>
@@ -1707,17 +1736,23 @@
                                                Margin="10,0,0,0" TextTrimming="CharacterEllipsis"/>
                                 </Grid>
 
-                                <TextBlock Grid.Row="4" Grid.Column="0" Text="在线时长 requiredOnline" Style="{DynamicResource FieldLabel}"/>
-                                <TextBox Grid.Row="4" Grid.Column="1" x:Name="MapsReqOnlineBox" Margin="0,0,0,8" TextChanged="MapsFieldChanged"
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="在线时长 requiredOnline" Style="{DynamicResource FieldLabel}"
+                                           Tag="requiredOnline" MouseLeftButtonDown="MapsControl_FocusOrClick" Cursor="Hand"/>
+                                <TextBox Grid.Row="4" Grid.Column="1" x:Name="MapsReqOnlineBox" Margin="0,0,0,8" Tag="requiredOnline"
+                                         TextChanged="MapsFieldChanged" GotKeyboardFocus="MapsControl_FocusOrClick" PreviewMouseLeftButtonDown="MapsControl_FocusOrClick"
                                          ToolTip="默认 600（-1 表示不限制）"/>
 
-                                <TextBlock Grid.Row="5" Grid.Column="0" Text="玩家数 requiredPlayers" Style="{DynamicResource FieldLabel}"/>
-                                <TextBox Grid.Row="5" Grid.Column="1" x:Name="MapsReqPlayersBox" Margin="0,0,0,8" TextChanged="MapsFieldChanged"/>
+                                <TextBlock Grid.Row="5" Grid.Column="0" Text="玩家数 requiredPlayers" Style="{DynamicResource FieldLabel}"
+                                           Tag="requiredPlayers" MouseLeftButtonDown="MapsControl_FocusOrClick" Cursor="Hand"/>
+                                <TextBox Grid.Row="5" Grid.Column="1" x:Name="MapsReqPlayersBox" Margin="0,0,0,8" Tag="requiredPlayers"
+                                         TextChanged="MapsFieldChanged" GotKeyboardFocus="MapsControl_FocusOrClick" PreviewMouseLeftButtonDown="MapsControl_FocusOrClick"/>
 
-                                <CheckBox Grid.Row="6" Grid.Column="1" x:Name="MapsNominationCheck" Content="需要提名 (nomination = true)"
-                                          Margin="0,4,0,6" Checked="MapsFieldChanged" Unchecked="MapsFieldChanged"/>
-                                <CheckBox Grid.Row="7" Grid.Column="1" x:Name="MapsAdminCheck" Content="仅管理员可预定 (admin = true)"
-                                          Checked="MapsFieldChanged" Unchecked="MapsFieldChanged"/>
+                                <CheckBox Grid.Row="6" Grid.Column="1" x:Name="MapsNominationCheck" Content="需要提名 (nomination = true)" Tag="nomination"
+                                          Margin="0,4,0,6" Checked="MapsFieldChanged" Unchecked="MapsFieldChanged"
+                                          GotKeyboardFocus="MapsControl_FocusOrClick" PreviewMouseLeftButtonDown="MapsControl_FocusOrClick"/>
+                                <CheckBox Grid.Row="7" Grid.Column="1" x:Name="MapsAdminCheck" Content="仅管理员可预定 (admin = true)" Tag="admin"
+                                          Checked="MapsFieldChanged" Unchecked="MapsFieldChanged"
+                                          GotKeyboardFocus="MapsControl_FocusOrClick" PreviewMouseLeftButtonDown="MapsControl_FocusOrClick"/>
                             </Grid>
                         </Border>
 
@@ -1739,6 +1774,8 @@
                                          FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
                                          FontSize="12"
                                          Padding="10,8"/>
+                                <local:PreviewHighlightOverlay Grid.Row="1" x:Name="MapsEntryPreviewOverlay"
+                                                               Target="{Binding ElementName=MapsEntryPreviewBox}"/>
                             </Grid>
                         </Border>
                     </Grid>

@@ -808,6 +808,8 @@ internal sealed class EntWatchItemRow : INotifyPropertyChanged
 internal sealed class MapCfgItem : INotifyPropertyChanged
 {
     private string value;
+    private string baselineValue = string.Empty;
+    private bool hasExistingBaseline;
 
     public required string Category { get; init; }
     public required string Name { get; init; }
@@ -816,20 +818,49 @@ internal sealed class MapCfgItem : INotifyPropertyChanged
     public required string Max { get; init; }
     public required string ValueType { get; init; }
     public required string DefaultValue { get; init; }
-    public required string BaselineValue { get; init; }
-    public bool HasExistingBaseline { get; init; }
+
+    public required string BaselineValue
+    {
+        get => baselineValue;
+        init => baselineValue = value;
+    }
+
+    public bool HasExistingBaseline
+    {
+        get => hasExistingBaseline;
+        init => hasExistingBaseline = value;
+    }
 
     public string RangeText => $"{Min} ~ {Max}";
 
-    public bool IsModified => !string.Equals(value, BaselineValue, StringComparison.Ordinal);
+    public bool IsModified => !string.Equals(value, baselineValue, StringComparison.Ordinal);
 
     public bool IsDifferentFromDefault => !string.Equals(value, DefaultValue, StringComparison.Ordinal);
 
     public string StatusText => IsModified ? "已修改" : "未修改";
 
-    public string StatusToolTip => HasExistingBaseline
-        ? $"仓库现存值: {BaselineValue}（v26 默认: {DefaultValue}）"
-        : $"v26 默认值: {DefaultValue}";
+    public string StatusToolTip => hasExistingBaseline
+        ? $"仓库现存值: {baselineValue}（v26 默认: {DefaultValue}）"
+        : !string.Equals(baselineValue, DefaultValue, StringComparison.Ordinal)
+            ? $"默认配置值: {baselineValue}（v26 模板默认: {DefaultValue}）"
+            : $"v26 默认值: {DefaultValue}";
+
+    public void SetBaseline(string newBaseline, bool isExistingBaseline)
+    {
+        var cleaned = (newBaseline ?? string.Empty).Trim();
+        if (string.Equals(baselineValue, cleaned, StringComparison.Ordinal) && hasExistingBaseline == isExistingBaseline)
+        {
+            return;
+        }
+
+        baselineValue = cleaned;
+        hasExistingBaseline = isExistingBaseline;
+        OnPropertyChanged(nameof(BaselineValue));
+        OnPropertyChanged(nameof(HasExistingBaseline));
+        OnPropertyChanged(nameof(IsModified));
+        OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(StatusToolTip));
+    }
 
     public string Value
     {

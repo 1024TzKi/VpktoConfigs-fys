@@ -42,6 +42,12 @@ public partial class MainWindow : Window
     private string? lastAutoPrTitleAction;
     private string? lastAutoPrTitleMap;
 
+    private string? activeBossPreviewSection;
+    private int activeBossPreviewIndex = -1;
+    private int activeEntWatchItemIndex = -1;
+    private int activeEntWatchAbilityIndex = -1;
+    private string? activeMapsPreviewField;
+
     private string? currentWorkshopFolder;
     private string? loadedPath;
     private bool loadedIsVpk;
@@ -139,7 +145,7 @@ public partial class MainWindow : Window
             SaveWindowBounds();
         };
 
-        AppendLog("VpkToConfigs v2.2.10 已就绪。拖入 *_dir.vpk、创意工坊文件夹 或 .jsonc 即可开始。");
+        AppendLog("VpkToConfigs v2.2.12 已就绪。拖入 *_dir.vpk、创意工坊文件夹 或 .jsonc 即可开始。");
 
         if (!string.IsNullOrWhiteSpace(initialPath))
         {
@@ -296,11 +302,21 @@ public partial class MainWindow : Window
         ThemeManager.Apply(settings.Theme, this);
         UpdateRepoIndicator();
         UpdateAuthorIndicator();
+        RefreshAllPreviewOverlays();
 
         if (persist)
         {
             settings.Save();
         }
+    }
+
+    private void RefreshAllPreviewOverlays()
+    {
+        MapCfgPreviewOverlay?.RefreshVisual();
+        RewardsPreviewOverlay?.RefreshVisual();
+        BossesPreviewOverlay?.RefreshVisual();
+        EntWatchPreviewOverlay?.RefreshVisual();
+        MapsEntryPreviewOverlay?.RefreshVisual();
     }
 
     private void QuickThemeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -501,7 +517,7 @@ public partial class MainWindow : Window
             MyMemoryEmailBox.Text = settings.MyMemoryEmail ?? string.Empty;
 
             LoadConfigDefaultsToUi(settings.MapsDefaults, settings.RewardsDefaults);
-            LoadMapCfgToUi(settings.MapCfgDefaults);
+            LoadMapCfgToUi(settings.MapCfgDefaults, useAsBaseline: true, isExistingRepoFile: false);
             LoadProxyToUi(settings.Proxy);
             ConfigPathText.Text = $"配置文件: {AppSettings.FilePath}";
         }
@@ -889,14 +905,14 @@ public partial class MainWindow : Window
         {
             activeCfgBaseTemplate = existing.CfgText;
             hasExistingCfg = true;
-            LoadMapCfgToUi(existing.CfgValues, useAsBaseline: true);
+            LoadMapCfgToUi(existing.CfgValues, useAsBaseline: true, isExistingRepoFile: true);
             loadedParts.Add("map-configs.cfg");
         }
         else
         {
             activeCfgBaseTemplate = null;
             hasExistingCfg = false;
-            LoadMapCfgToUi(settings.MapCfgDefaults, useAsBaseline: false);
+            LoadMapCfgToUi(settings.MapCfgDefaults, useAsBaseline: true, isExistingRepoFile: false);
         }
 
         // 2. rewards/<map>.jsonc
@@ -1131,14 +1147,30 @@ public partial class MainWindow : Window
             suppressSync = false;
         }
 
+        activeMapsPreviewField = "certainTimes";
         UpdateMapsEntryPreview();
+        SyncMapsEntryPreviewHighlight(scrollIntoView: true);
         ScheduleAutoSave(AutoSaveKind.MapsJson);
+    }
+
+    private void MapsControl_FocusOrClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string field } && !string.IsNullOrWhiteSpace(field))
+        {
+            activeMapsPreviewField = field;
+            SyncMapsEntryPreviewHighlight(scrollIntoView: true);
+        }
     }
 
     private void MapsFieldChanged(object sender, RoutedEventArgs e)
     {
         if (!suppressSync && IsLoaded)
         {
+            if (sender is FrameworkElement { Tag: string field } && !string.IsNullOrWhiteSpace(field))
+            {
+                activeMapsPreviewField = field;
+            }
+
             UpdateMapsEntryPreview();
             ScheduleAutoSave(AutoSaveKind.MapsJson);
         }
@@ -1166,7 +1198,12 @@ public partial class MainWindow : Window
             ? $"已加载仓库 maps.json 中 {effectiveMap} 的现有配置，保存时直接更新原条目"
             : $"仓库 maps.json 中尚无 {effectiveMap}，保存时将按字母序插入";
 
-        MapsEntryPreviewBox.Text = "{\n" + RepoWriter.BuildMapsEntry(effectiveMap, current) + "\n}\n";
+        var previewText = "{\n" + RepoWriter.BuildMapsEntry(effectiveMap, current) + "\n}\n";
+        SetPreviewTextPreservingView(
+            MapsEntryPreviewBox,
+            MapsEntryPreviewOverlay,
+            previewText,
+            () => ResolveMapsEntryHighlightRange(previewText));
     }
 
     private void CopyMapsPreview_Click(object sender, RoutedEventArgs e)
@@ -1234,7 +1271,7 @@ public partial class MainWindow : Window
 
     // ------------------------------------------------------------------ Map Configs Tab Logic
 
-    private void LoadMapCfgToUi(IReadOnlyDictionary<string, string>? overrides, bool useAsBaseline = false)
+    private void LoadMapCfgToUi(IReadOnlyDictionary<string, string>? overrides, bool useAsBaseline = true, bool isExistingRepoFile = false)
     {
         suppressSync = true;
         try
@@ -1245,7 +1282,7 @@ public partial class MainWindow : Window
             }
 
             mapCfgItems.Clear();
-            foreach (var item in RepoWriter.LoadCfgItems(overrides, useAsBaseline))
+            foreach (var item in RepoWriter.LoadCfgItems(overrides, useAsBaseline, isExistingRepoFile))
             {
                 item.PropertyChanged += MapCfgItem_PropertyChanged;
                 mapCfgItems.Add(item);
@@ -1314,7 +1351,12 @@ public partial class MainWindow : Window
         var overrides = BuildMapCfgOverrides();
         var applyValues = activeCfgBaseTemplate is not null ? BuildAllMapCfgValues() : overrides;
         var modifiedCount = mapCfgItems.Count(x => x.IsModified);
-        MapCfgPreviewBox.Text = RepoWriter.BuildCfg(effectiveMap, applyValues, activeCfgBaseTemplate);
+        var previewText = RepoWriter.BuildCfg(effectiveMap, applyValues, activeCfgBaseTemplate);
+        SetPreviewTextPreservingView(
+            MapCfgPreviewBox,
+            MapCfgPreviewOverlay,
+            previewText,
+            () => ResolveMapCfgHighlightRange(previewText));
         MapCfgStatsText.Text = hasExistingCfg
             ? $"共 {mapCfgItems.Count} 项参数  |  已加载仓库现有文件（相对现存值已修改 {modifiedCount} 项）"
             : $"共 {mapCfgItems.Count} 项参数  |  已修改 {modifiedCount} 项";
@@ -1355,6 +1397,274 @@ public partial class MainWindow : Window
         return true;
     }
 
+    private void MapCfgGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!suppressSync)
+        {
+            SyncMapCfgPreviewHighlight(scrollIntoView: true);
+        }
+    }
+
+    private void RewardsGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!suppressSync)
+        {
+            SyncRewardsPreviewHighlight(scrollIntoView: true);
+        }
+    }
+
+    private void BossSubTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || suppressSync || !ReferenceEquals(e.OriginalSource, BossSubTabs))
+        {
+            return;
+        }
+
+        switch (BossSubTabs.SelectedIndex)
+        {
+            case 0:
+                activeBossPreviewSection = "Counters";
+                activeBossPreviewIndex = BossCountersGrid.SelectedIndex;
+                break;
+            case 1:
+                activeBossPreviewSection = "Breakables";
+                activeBossPreviewIndex = BossBreakablesGrid.SelectedIndex;
+                break;
+            case 2:
+                activeBossPreviewSection = "Monsters";
+                activeBossPreviewIndex = BossMonstersGrid.SelectedIndex;
+                break;
+        }
+
+        SyncBossesPreviewHighlight(scrollIntoView: true);
+    }
+
+    private void BossCountersGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!suppressSync && BossCountersGrid.SelectedIndex >= 0)
+        {
+            activeBossPreviewSection = "Counters";
+            activeBossPreviewIndex = BossCountersGrid.SelectedIndex;
+            SyncBossesPreviewHighlight(scrollIntoView: true);
+        }
+    }
+
+    private void BossBreakablesGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!suppressSync && BossBreakablesGrid.SelectedIndex >= 0)
+        {
+            activeBossPreviewSection = "Breakables";
+            activeBossPreviewIndex = BossBreakablesGrid.SelectedIndex;
+            SyncBossesPreviewHighlight(scrollIntoView: true);
+        }
+    }
+
+    private void BossMonstersGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!suppressSync && BossMonstersGrid.SelectedIndex >= 0)
+        {
+            activeBossPreviewSection = "Monsters";
+            activeBossPreviewIndex = BossMonstersGrid.SelectedIndex;
+            SyncBossesPreviewHighlight(scrollIntoView: true);
+        }
+    }
+
+    private void EntWatchAbilitiesGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!suppressSync && EntWatchAbilitiesGrid.SelectedIndex >= 0)
+        {
+            activeEntWatchItemIndex = EntWatchItemsGrid.SelectedIndex;
+            activeEntWatchAbilityIndex = EntWatchAbilitiesGrid.SelectedIndex;
+            SyncEntWatchPreviewHighlight(scrollIntoView: true);
+        }
+    }
+
+    private void PreviewLinkedGrid_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not DataGrid grid || e.OriginalSource is not DependencyObject source)
+        {
+            return;
+        }
+
+        var row = FindAncestor<DataGridRow>(source);
+        if (row is null)
+        {
+            return;
+        }
+
+        var clickedItem = row.Item;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (ReferenceEquals(grid.SelectedItem, clickedItem) || row.IsSelected)
+            {
+                SyncPreviewHighlightForGrid(grid, scrollIntoView: true);
+            }
+        }, DispatcherPriority.Input);
+    }
+
+    private static void SetPreviewTextPreservingView(
+        TextBox box,
+        PreviewHighlightOverlay? overlay,
+        string newText,
+        Func<PreviewLineRange?> resolveRange,
+        bool scrollToHighlight = false)
+    {
+        var range = resolveRange();
+        if (string.Equals(box.Text, newText, StringComparison.Ordinal))
+        {
+            overlay?.SetHighlight(range, scrollIntoView: scrollToHighlight);
+            return;
+        }
+
+        var prevOffset = overlay?.GetVerticalOffset() ?? 0;
+        box.Text = newText;
+        overlay?.SetHighlight(
+            range,
+            scrollIntoView: scrollToHighlight,
+            restoreOffset: scrollToHighlight ? null : prevOffset,
+            ensureVisible: !scrollToHighlight);
+    }
+
+    private PreviewLineRange? ResolveMapCfgHighlightRange(string? previewText)
+        => MapCfgGrid?.SelectedItem is MapCfgItem item
+            ? PreviewSpanLocator.FindMapCfgBlock(previewText, item.Name)
+            : null;
+
+    private void SyncMapCfgPreviewHighlight(bool scrollIntoView)
+        => MapCfgPreviewOverlay?.SetHighlight(ResolveMapCfgHighlightRange(MapCfgPreviewBox?.Text), scrollIntoView);
+
+    private PreviewLineRange? ResolveRewardsHighlightRange(string? previewText)
+    {
+        if (RewardsGrid?.SelectedItem is not RewardStageRow row)
+        {
+            return null;
+        }
+
+        var idx = rewardStages.IndexOf(row);
+        if (idx < 0)
+        {
+            return null;
+        }
+
+        return PreviewSpanLocator.FindJsonPropertyBlock(
+            previewText,
+            (idx + 1).ToString(CultureInfo.InvariantCulture),
+            rootObjectOnly: true);
+    }
+
+    private void SyncRewardsPreviewHighlight(bool scrollIntoView)
+        => RewardsPreviewOverlay?.SetHighlight(ResolveRewardsHighlightRange(RewardsPreviewBox?.Text), scrollIntoView);
+
+    private PreviewLineRange? ResolveBossesHighlightRange(string? previewText)
+    {
+        if (string.IsNullOrEmpty(previewText) || string.IsNullOrWhiteSpace(activeBossPreviewSection))
+        {
+            return null;
+        }
+
+        if (activeBossPreviewSection == "Proxy")
+        {
+            return PreviewSpanLocator.FindJsonPropertyBlock(previewText, "Proxy", rootObjectOnly: true);
+        }
+
+        if (activeBossPreviewIndex >= 0)
+        {
+            var elem = PreviewSpanLocator.FindJsonArrayElementBlock(previewText, activeBossPreviewSection, activeBossPreviewIndex);
+            if (elem is not null)
+            {
+                return elem;
+            }
+        }
+
+        return PreviewSpanLocator.FindJsonPropertyBlock(previewText, activeBossPreviewSection, rootObjectOnly: true);
+    }
+
+    private void SyncBossesPreviewHighlight(bool scrollIntoView)
+        => BossesPreviewOverlay?.SetHighlight(ResolveBossesHighlightRange(BossesPreviewBox?.Text), scrollIntoView);
+
+    private PreviewLineRange? ResolveEntWatchHighlightRange(string? previewText)
+    {
+        if (string.IsNullOrEmpty(previewText))
+        {
+            return null;
+        }
+
+        var itemIdx = activeEntWatchItemIndex;
+        if (itemIdx < 0 && EntWatchItemsGrid?.SelectedIndex >= 0)
+        {
+            itemIdx = EntWatchItemsGrid.SelectedIndex;
+        }
+
+        if (itemIdx < 0 || itemIdx >= entWatchItems.Count)
+        {
+            return null;
+        }
+
+        if (activeEntWatchAbilityIndex >= 0)
+        {
+            var abRange = PreviewSpanLocator.FindNestedArrayElementBlock(previewText, itemIdx, "abilities", activeEntWatchAbilityIndex);
+            if (abRange is not null)
+            {
+                return abRange;
+            }
+        }
+
+        return PreviewSpanLocator.FindTopLevelArrayElementBlock(previewText, itemIdx);
+    }
+
+    private void SyncEntWatchPreviewHighlight(bool scrollIntoView)
+        => EntWatchPreviewOverlay?.SetHighlight(ResolveEntWatchHighlightRange(EntWatchPreviewBox?.Text), scrollIntoView);
+
+    private PreviewLineRange? ResolveMapsEntryHighlightRange(string? previewText)
+        => !string.IsNullOrWhiteSpace(activeMapsPreviewField)
+            ? PreviewSpanLocator.FindJsonPropertyBlock(previewText, activeMapsPreviewField, rootObjectOnly: false, ignoreCase: true)
+            : null;
+
+    private void SyncMapsEntryPreviewHighlight(bool scrollIntoView)
+        => MapsEntryPreviewOverlay?.SetHighlight(ResolveMapsEntryHighlightRange(MapsEntryPreviewBox?.Text), scrollIntoView);
+
+    private void SyncPreviewHighlightForGrid(DataGrid grid, bool scrollIntoView)
+    {
+        if (ReferenceEquals(grid, MapCfgGrid))
+        {
+            SyncMapCfgPreviewHighlight(scrollIntoView);
+        }
+        else if (ReferenceEquals(grid, RewardsGrid))
+        {
+            SyncRewardsPreviewHighlight(scrollIntoView);
+        }
+        else if (ReferenceEquals(grid, BossCountersGrid))
+        {
+            activeBossPreviewSection = "Counters";
+            activeBossPreviewIndex = BossCountersGrid.SelectedIndex;
+            SyncBossesPreviewHighlight(scrollIntoView);
+        }
+        else if (ReferenceEquals(grid, BossBreakablesGrid))
+        {
+            activeBossPreviewSection = "Breakables";
+            activeBossPreviewIndex = BossBreakablesGrid.SelectedIndex;
+            SyncBossesPreviewHighlight(scrollIntoView);
+        }
+        else if (ReferenceEquals(grid, BossMonstersGrid))
+        {
+            activeBossPreviewSection = "Monsters";
+            activeBossPreviewIndex = BossMonstersGrid.SelectedIndex;
+            SyncBossesPreviewHighlight(scrollIntoView);
+        }
+        else if (ReferenceEquals(grid, EntWatchItemsGrid))
+        {
+            activeEntWatchItemIndex = EntWatchItemsGrid.SelectedIndex;
+            activeEntWatchAbilityIndex = -1;
+            SyncEntWatchPreviewHighlight(scrollIntoView);
+        }
+        else if (ReferenceEquals(grid, EntWatchAbilitiesGrid))
+        {
+            activeEntWatchItemIndex = EntWatchItemsGrid.SelectedIndex;
+            activeEntWatchAbilityIndex = EntWatchAbilitiesGrid.SelectedIndex;
+            SyncEntWatchPreviewHighlight(scrollIntoView);
+        }
+    }
+
     private void MapCfgGrid_CellEditEnding(object sender, DataGridCellEditEndingEventArgs e)
     {
         Dispatcher.InvokeAsync(UpdateMapCfgPreview);
@@ -1369,7 +1679,11 @@ public partial class MainWindow : Window
     {
         if (sender is DependencyObject dep)
         {
-            SelectOwningDataGridRow(dep);
+            var grid = SelectOwningDataGridRow(dep);
+            if (grid is not null)
+            {
+                SyncPreviewHighlightForGrid(grid, scrollIntoView: true);
+            }
         }
 
         if (sender is TextBox tb)
@@ -1382,22 +1696,34 @@ public partial class MainWindow : Window
     {
         if (sender is DependencyObject dep)
         {
-            SelectOwningDataGridRow(dep);
+            var grid = SelectOwningDataGridRow(dep);
+            if (grid is not null)
+            {
+                SyncPreviewHighlightForGrid(grid, scrollIntoView: true);
+            }
         }
     }
 
-    private static void SelectOwningDataGridRow(DependencyObject dep)
+    private static DataGrid? SelectOwningDataGridRow(DependencyObject dep)
+    {
+        var row = FindAncestor<DataGridRow>(dep);
+        if (row is not null && !row.IsSelected)
+        {
+            row.IsSelected = true;
+        }
+
+        return FindAncestor<DataGrid>(row ?? dep);
+    }
+
+    private static T? FindAncestor<T>(DependencyObject? dep) where T : DependencyObject
     {
         var cur = dep;
-        while (cur is not null and not DataGridRow)
+        while (cur is not null and not T)
         {
             cur = VisualTreeHelper.GetParent(cur);
         }
 
-        if (cur is DataGridRow row && !row.IsSelected)
-        {
-            row.IsSelected = true;
-        }
+        return cur as T;
     }
 
     private void ResetMapCfg_Click(object sender, RoutedEventArgs e)
@@ -1624,6 +1950,8 @@ public partial class MainWindow : Window
             suppressSync = false;
         }
 
+        activeBossPreviewSection = null;
+        activeBossPreviewIndex = -1;
         UpdateBossesPreview();
     }
 
@@ -1650,7 +1978,10 @@ public partial class MainWindow : Window
         if (!suppressSync && IsLoaded)
         {
             bossesEdited = true;
+            activeBossPreviewSection = BossProxyCheck.IsChecked == true ? "Proxy" : null;
+            activeBossPreviewIndex = -1;
             UpdateBossesPreview();
+            SyncBossesPreviewHighlight(scrollIntoView: true);
             ScheduleAutoSave(AutoSaveKind.Bosses);
         }
     }
@@ -1675,8 +2006,11 @@ public partial class MainWindow : Window
         bossCounters.Add(row);
         BossSubTabs.SelectedIndex = 0;
         BossCountersGrid.SelectedItem = row;
+        activeBossPreviewSection = "Counters";
+        activeBossPreviewIndex = bossCounters.Count - 1;
         bossesEdited = true;
         UpdateBossesPreview();
+        SyncBossesPreviewHighlight(scrollIntoView: true);
         ScheduleAutoSave(AutoSaveKind.Bosses);
     }
 
@@ -1687,8 +2021,11 @@ public partial class MainWindow : Window
         bossBreakables.Add(row);
         BossSubTabs.SelectedIndex = 1;
         BossBreakablesGrid.SelectedItem = row;
+        activeBossPreviewSection = "Breakables";
+        activeBossPreviewIndex = bossBreakables.Count - 1;
         bossesEdited = true;
         UpdateBossesPreview();
+        SyncBossesPreviewHighlight(scrollIntoView: true);
         ScheduleAutoSave(AutoSaveKind.Bosses);
     }
 
@@ -1699,8 +2036,11 @@ public partial class MainWindow : Window
         bossMonsters.Add(row);
         BossSubTabs.SelectedIndex = 2;
         BossMonstersGrid.SelectedItem = row;
+        activeBossPreviewSection = "Monsters";
+        activeBossPreviewIndex = bossMonsters.Count - 1;
         bossesEdited = true;
         UpdateBossesPreview();
+        SyncBossesPreviewHighlight(scrollIntoView: true);
         ScheduleAutoSave(AutoSaveKind.Bosses);
     }
 
@@ -2044,8 +2384,11 @@ public partial class MainWindow : Window
         bossMonsters.Add(monster);
         BossSubTabs.SelectedIndex = 2;
         BossMonstersGrid.SelectedItem = monster;
+        activeBossPreviewSection = "Monsters";
+        activeBossPreviewIndex = bossMonsters.Count - 1;
         bossesEdited = true;
         UpdateBossesPreview();
+        SyncBossesPreviewHighlight(scrollIntoView: true);
         ScheduleAutoSave(AutoSaveKind.Bosses);
         SetStatus($"已将 {entityName} 转为 Monster (HammerID={knownHid})", StatusKind.Success);
     }
@@ -2071,9 +2414,14 @@ public partial class MainWindow : Window
         BossStatsText.Text = $"Counters: {bossCounters.Count}  ·  Breakables: {bossBreakables.Count}  ·  Monsters: {bossMonsters.Count}";
 
         var data = BuildBossConfigData();
-        BossesPreviewBox.Text = data.HasAnyContent || hasExistingBosses
+        var previewText = data.HasAnyContent || hasExistingBosses
             ? RepoWriter.BuildBosses(data, activeBossesHeader)
             : RepoWriter.BuildBosses();
+        SetPreviewTextPreservingView(
+            BossesPreviewBox,
+            BossesPreviewOverlay,
+            previewText,
+            () => ResolveBossesHighlightRange(previewText));
     }
 
     private void CopyBossesPreview_Click(object sender, RoutedEventArgs e)
@@ -2200,10 +2548,14 @@ public partial class MainWindow : Window
             {
                 EntWatchItemsGrid.SelectedIndex = 0;
                 EntWatchAbilitiesGrid.ItemsSource = entWatchItems[0].Abilities;
+                activeEntWatchItemIndex = 0;
+                activeEntWatchAbilityIndex = -1;
             }
             else
             {
                 EntWatchAbilitiesGrid.ItemsSource = null;
+                activeEntWatchItemIndex = -1;
+                activeEntWatchAbilityIndex = -1;
             }
         }
         finally
@@ -2220,6 +2572,12 @@ public partial class MainWindow : Window
         if (EntWatchAbilitiesGrid is null) return;
         EntWatchAbilitiesGrid.ItemsSource = EntWatchItemsGrid.SelectedItem is EntWatchItemRow item ? item.Abilities : null;
         UpdateEntWatchAbilityHeader();
+        if (!suppressSync)
+        {
+            activeEntWatchItemIndex = EntWatchItemsGrid.SelectedIndex;
+            activeEntWatchAbilityIndex = -1;
+            SyncEntWatchPreviewHighlight(scrollIntoView: true);
+        }
     }
 
     private void UpdateEntWatchAbilityHeader()
@@ -2296,7 +2654,10 @@ public partial class MainWindow : Window
         entWatchItems.Add(item);
         EntWatchItemsGrid.SelectedItem = item;
         EntWatchItemsGrid.ScrollIntoView(item);
+        activeEntWatchItemIndex = entWatchItems.Count - 1;
+        activeEntWatchAbilityIndex = -1;
         UpdateEntWatchPreview();
+        SyncEntWatchPreviewHighlight(scrollIntoView: true);
     }
 
     private void DeleteEntWatchItem_Click(object sender, RoutedEventArgs e)
@@ -2333,8 +2694,11 @@ public partial class MainWindow : Window
         item.Abilities.Add(ab);
         item.NotifyAbilityCountChanged();
         EntWatchAbilitiesGrid.SelectedItem = ab;
+        activeEntWatchItemIndex = EntWatchItemsGrid.SelectedIndex;
+        activeEntWatchAbilityIndex = item.Abilities.Count - 1;
         UpdateEntWatchAbilityHeader();
         UpdateEntWatchPreview();
+        SyncEntWatchPreviewHighlight(scrollIntoView: true);
         ScheduleAutoSave(AutoSaveKind.EntWatch);
     }
 
@@ -2345,6 +2709,7 @@ public partial class MainWindow : Window
         ab.PropertyChanged -= EntWatchAbility_PropertyChanged;
         item.Abilities.Remove(ab);
         item.NotifyAbilityCountChanged();
+        activeEntWatchAbilityIndex = EntWatchAbilitiesGrid.SelectedIndex;
         UpdateEntWatchAbilityHeader();
         UpdateEntWatchPreview();
         ScheduleAutoSave(AutoSaveKind.EntWatch);
@@ -2371,7 +2736,11 @@ public partial class MainWindow : Window
         EntWatchStatsText.Text = $"神器: {entWatchItems.Count}  ·  人类: {hmCnt}  ·  僵尸: {zmCnt}  ·  技能: {abCnt}";
 
         var jsonc = EntWatchExtractor.BuildJsonc(entWatchItems, activeEntWatchHeader);
-        EntWatchPreviewBox.Text = jsonc;
+        SetPreviewTextPreservingView(
+            EntWatchPreviewBox,
+            EntWatchPreviewOverlay,
+            jsonc,
+            () => ResolveEntWatchHighlightRange(jsonc));
 
         if (entWatchItems.Count == 0)
         {
@@ -2897,7 +3266,12 @@ public partial class MainWindow : Window
             ? "rewards/<map>.jsonc 实时预览"
             : $"rewards/{map}.jsonc {sourceTag}";
 
-        RewardsPreviewBox.Text = RepoWriter.BuildRewards(rewardStages, activeRewardsHeader);
+        var previewText = RepoWriter.BuildRewards(rewardStages, activeRewardsHeader);
+        SetPreviewTextPreservingView(
+            RewardsPreviewBox,
+            RewardsPreviewOverlay,
+            previewText,
+            () => ResolveRewardsHighlightRange(previewText));
     }
 
     private void CopyRewardsPreview_Click(object sender, RoutedEventArgs e)
@@ -3244,6 +3618,17 @@ public partial class MainWindow : Window
         }
 
         settings.Save();
+        if (!hasExistingCfg)
+        {
+            foreach (var item in mapCfgItems)
+            {
+                item.SetBaseline(item.Value, isExistingBaseline: false);
+            }
+
+            mapCfgView?.Refresh();
+            UpdateMapCfgPreview();
+        }
+
         AppendLog($"√ 设置已保存到 {AppSettings.FilePath}");
         SetStatus("设置已保存", StatusKind.Success);
     }

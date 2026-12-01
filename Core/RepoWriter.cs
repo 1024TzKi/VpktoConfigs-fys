@@ -482,7 +482,10 @@ internal static class RepoWriter
         return reader.ReadToEnd().Replace("\r\n", "\n");
     }
 
-    public static List<MapCfgItem> LoadCfgItems(IReadOnlyDictionary<string, string>? overrides = null, bool useOverridesAsBaseline = false)
+    public static List<MapCfgItem> LoadCfgItems(
+        IReadOnlyDictionary<string, string>? overrides = null,
+        bool useOverridesAsBaseline = true,
+        bool isExistingRepoBaseline = false)
     {
         var lines = ReadCfgTemplate().Split('\n');
         var items = new List<MapCfgItem>();
@@ -552,7 +555,7 @@ internal static class RepoWriter
                     ValueType = type,
                     DefaultValue = defVal,
                     BaselineValue = baseline,
-                    HasExistingBaseline = useOverridesAsBaseline,
+                    HasExistingBaseline = isExistingRepoBaseline,
                 });
 
                 desc = string.Empty;
