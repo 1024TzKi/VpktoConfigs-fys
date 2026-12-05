@@ -60,14 +60,21 @@ internal static class NetworkHelper
     }
 
     /// <summary>
-    /// Returns the git http.proxy value: non-empty URL for Custom, empty string for None (force direct), null for System default.
+    /// Returns the git http.proxy value: non-empty URL for Custom (upgrading socks5:// to socks5h:// for remote DNS),
+    /// empty string for None (force direct), null for System default.
     /// </summary>
     public static string? GetGitProxyConfigValue()
     {
         var p = CurrentProxy;
         if (string.Equals(p.Mode, "Custom", StringComparison.OrdinalIgnoreCase))
         {
-            return p.BuildUrl();
+            var url = p.BuildUrl();
+            if (url.StartsWith("socks5://", StringComparison.OrdinalIgnoreCase))
+            {
+                return "socks5h://" + url["socks5://".Length..];
+            }
+
+            return url;
         }
 
         if (string.Equals(p.Mode, "None", StringComparison.OrdinalIgnoreCase))

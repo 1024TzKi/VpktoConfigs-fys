@@ -927,14 +927,15 @@ internal sealed class ProxySettings
 {
     /// <summary>"System", "None", or "Custom"</summary>
     public string Mode { get; set; } = "System";
-    /// <summary>"http", "https", or "socks5"</summary>
+    /// <summary>"http" or "socks5"</summary>
     public string Protocol { get; set; } = "http";
     public string Host { get; set; } = "127.0.0.1";
     public int Port { get; set; } = 7890;
 
     public string BuildUrl()
     {
-        var proto = string.IsNullOrWhiteSpace(Protocol) ? "http" : Protocol.Trim().TrimEnd(':', '/').ToLowerInvariant();
+        var rawProto = string.IsNullOrWhiteSpace(Protocol) ? "http" : Protocol.Trim().TrimEnd(':', '/').ToLowerInvariant();
+        var proto = rawProto is "socks5" or "socks5h" ? "socks5" : "http";
         var host = string.IsNullOrWhiteSpace(Host) ? "127.0.0.1" : Host.Trim();
         var port = Math.Clamp(Port, 1, 65535);
         return $"{proto}://{host}:{port}";

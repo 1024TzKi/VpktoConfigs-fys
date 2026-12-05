@@ -1,4 +1,4 @@
-# VpkToConfigs v2.2.12
+# VpkToConfigs v2.3.2
 
 **CS2 ZE（FYS 格式）地图文本提取、多引擎翻译、配置可视化编辑与 GitHub PR 一键提交工具（WPF GUI + CLI 双模式）**
 
@@ -23,7 +23,7 @@
   - 支持**启动时自动同步上游仓库到最新**（默认开启，安全 fast-forward 更新本地主分支，不覆盖本地未提交修改），并可在「GitHub / PR」页随时手动一键「同步上游」。
   - 提交 PR 时自动同步 `upstream/<目标分支>` 干净基线，**自动剥离旧分支历史提交**并仅提交本次勾选的文件；PR 标题拆分为「操作类型」与「地图名称」两个独立输入框（提交时自动拼接为 `操作类型: 地图名称`），当检测到新增 `map-configs` 配置时自动设为 `新增地图`，其余按修改类别生成（如 `修改地图参数/奖励`），并自动填充仓库 `.github/pull_request_template.md` 模板正文；推送完成后自动切回主分支。
 - **统一网络代理支持**
-  - 支持跟随系统代理 / 直连 / 自定义 `http`、`https`、`socks5` 代理，内置 GitHub API 与 Bing 翻译连通性测试，统一作用于翻译引擎、GitHub API、Git 命令行以及 Git 安装包下载。
+  - 支持跟随系统代理 / 直连 / 自定义 `http`、`socks5` 代理，内置 GitHub API 与 Bing 翻译连通性测试，统一作用于翻译引擎、GitHub API、Git 命令行以及 Git 安装包下载。
 - **便携配置与动态主题**
   - `config.json`、`cache.json`、`crash.log` 默认存放在 `exe` 同级目录，便携易迁移。
   - 内置深色 / 浅色 / 自定义 5 色配色引擎、8 套一键预设方案与内置 RGB/HEX 选色器，同步 Windows 11 原生标题栏深浅色。
@@ -41,7 +41,7 @@
 | **Boss 配置** | 独立编辑 `bosses/<map>.jsonc`，支持 **⚡ 从 VPK 智能提取 Boss**（经 284 张官服地图验证的 v3 实体图算法，同时存在真 `backup` 与 `mass` 时优先 `backup + counter + reverse`，否则自动计算 `mass`）、**🔍 对照 VPK 校验现有配置**（自动揪出拼写错、板块填错、方向反、失效 HammerID）、**一键转 Monster** 与 `Proxy` 脚本预警 |
 | **神器配置** | 独立编辑 EntWatch v28 神器配置（**生成到本地桌面 `<map>.jsonc`，不加入当前配置仓库**），支持 **⚡ 从 VPK 智能提取神器**（提供「读取主武器」开关，默认关闭仅提取副武器/匕首/C4；自动识别武器 `slot`/`team`/`triggers`/`hitboxes`/`measure`/`container`、按钮/`game_ui`/`relay`/`breakable` 技能及冷却与次数）、**🔍 严格 CI + VPK 交叉校验**（逐行缩进/字段白名单/模式冲突/阵营过滤器/静态 `count > 1`/未登记武器检查）、导入编辑与 UTF-8 无 BOM 纯 LF 导出 |
 | **预定参数** | 可视化编辑 `maps.json` 预定参数条目（`Admin`、`CertainTimes` 起止点自动展开区间如 起点 `7` 终点 `23`、`Cooldown`、`Nomination`、`Price`、`RequiredOnline` 默认 `600`、`RequiredPlayers`）并实时预览 |
-| **GitHub / PR** | PAT 加密登录、自动识别 `origin`/`upstream` 与当前分支、一键「切回主分支」/「同步上游」、查看变更文件与 `git diff`、支持「丢弃选中改动」（带二次确认）、基于干净上游基线隔离建分支并一键推送创建/更新 PR |
+| **GitHub / PR** | PAT 加密登录、自动识别 `origin`/`upstream` 与当前分支、一键「切回主分支」/「同步上游」、查看变更文件与 `git diff`、支持「丢弃选中改动」（带二次确认）、**「我的 PR」列表查看当前账号提交到主仓库的进行中/历史 PR 并支持一键检出继续修改（自动加载对应地图配置，修改后直接追加 Commit 并同步更新该 PR 标题与说明）**、基于干净上游基线隔离建分支并一键推送创建 PR |
 | **翻译引擎与设置** | 配置默认翻译引擎、目标语言、请求间隔、网络代理（含连通性测试）、Git 环境检测与安装、Fork 并克隆远端配置仓库、各引擎 API 凭据及本地翻译缓存管理 |
 | **外观与主题** | 深色 / 浅色 / 自定义颜色模式、8 套预设主题、5 项核心颜色拾取与实时预览 |
 
@@ -127,7 +127,7 @@ VpkToConfigs/
     ├── RepoWriter.cs            # 六类配置文件生成、合并与差异预览
     ├── GitService.cs            # Git 检测/安装、代理克隆、干净基线隔离提交与推送
     ├── GitHubService.cs         # GitHub REST API（用户信息、Fork、PR 创建/更新）
-    ├── NetworkHelper.cs         # 统一代理管理（System/None/HTTP/HTTPS/SOCKS5）与测速
+    ├── NetworkHelper.cs         # 统一代理管理（System/None/HTTP/SOCKS5）与测速
     ├── SecretStore.cs           # Windows DPAPI 本机凭据加密存储
     └── ThemeManager.cs          # 深色/浅色/自定义主题引擎与 Win11 标题栏同步
 ```

@@ -31,6 +31,63 @@ internal sealed class PullRequestResult
     public bool AlreadyExisted { get; init; }
 }
 
+internal sealed class PullRequestFileEntry
+{
+    public required string Filename { get; init; }
+    public required string Status { get; init; }
+    public int Additions { get; init; }
+    public int Deletions { get; init; }
+
+    public string StatusTag => Status switch
+    {
+        "added" => "新增",
+        "modified" => "修改",
+        "removed" => "删除",
+        "renamed" => "重命名",
+        _ => Status,
+    };
+}
+
+internal sealed class PullRequestSummary
+{
+    public required int Number { get; init; }
+    public required string Title { get; set; }
+    public string Body { get; set; } = string.Empty;
+    public required string HtmlUrl { get; init; }
+    public required string State { get; init; }
+    public bool IsDraft { get; init; }
+    public bool IsMerged { get; init; }
+    public string BaseOwner { get; init; } = string.Empty;
+    public string BaseRepo { get; init; } = string.Empty;
+    public string BaseBranch { get; set; } = "master";
+    public string HeadOwner { get; set; } = string.Empty;
+    public string HeadRepo { get; set; } = string.Empty;
+    public string HeadBranch { get; set; } = string.Empty;
+    public string HeadSha { get; set; } = string.Empty;
+    public DateTimeOffset UpdatedAt { get; init; }
+    public List<PullRequestFileEntry>? CachedFiles { get; set; }
+
+    public string NumberDisplay => $"#{Number}";
+    public bool IsOpen => string.Equals(State, "open", StringComparison.OrdinalIgnoreCase);
+
+    public bool CanContinueEditing => IsOpen
+        && !string.IsNullOrWhiteSpace(HeadOwner)
+        && !string.IsNullOrWhiteSpace(HeadRepo)
+        && !string.IsNullOrWhiteSpace(HeadBranch);
+
+    public string StateLabel => IsMerged
+        ? "已合并"
+        : IsOpen
+            ? (IsDraft ? "草稿" : "进行中")
+            : "已关闭";
+
+    public string HeadDisplay => string.IsNullOrWhiteSpace(HeadBranch) ? "—" : HeadBranch;
+
+    public string UpdatedDisplay => UpdatedAt == default
+        ? string.Empty
+        : UpdatedAt.ToLocalTime().ToString("MM-dd HH:mm");
+}
+
 internal sealed class ForkResult
 {
     public required string ForkOwner { get; init; }
@@ -215,6 +272,310 @@ internal static class GitHubService
 
         throw new InvalidOperationException($"创建 PR 失败 (HTTP {(int)resp.StatusCode}): {ExtractError(respBody)}");
     }
+
+    public static async Task<List<PullRequestSummary>> ListUserPullRequestsAsync(
+        string token,
+        string baseOwner,
+        string baseRepo,
+        string username,
+        bool includeClosed = false,
+        CancellationToken ct = default)
+    {
+        var byNumber = new Dictionary<int, PullRequestSummary>();
+
+        // 1. Fetch open PRs directly from the base repository (fast, full head/base metadata, no search rate limit)
+        var openUrl = $"https://api.github.com/repos/{baseOwner}/{baseRepo}/pulls?state=open&sort=updated&direction=desc&per_page=100";
+        using (var req = CreateRequest(HttpMethod.Get, openUrl, token))
+        using (var resp = await Http.SendAsync(req, ct))
+        {
+            var body = await resp.Content.ReadAsStringAsync(ct);
+            if (!resp.IsSuccessStatusCode)
+            {
+                throw new InvalidOperationException($"获取主仓库 PR 列表失败 (HTTP {(int)resp.StatusCode}): {ExtractError(body)}");
+            }
+
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                var openCount = 0;
+                foreach (var el in doc.RootElement.EnumerateArray())
+                {
+                    openCount++;
+                    var author = el.TryGetProperty("user", out var u) && u.ValueKind == JsonValueKind.Object
+                        ? ReadJsonString(u, "login")
+                        : string.Empty;
+
+                    if (!string.Equals(author, username, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    var pr = ParsePullRequestSummary(el, baseOwner, baseRepo);
+                    byNumber[pr.Number] = pr;
+                }
+
+                // 2. If user asked for closed/merged history, or if >100 open PRs exist on the repo, query Search API
+                if (includeClosed || openCount >= 100)
+                {
+                    var stateFilter = includeClosed ? string.Empty : "+is:open";
+                    var query = $"repo:{baseOwner}/{baseRepo}+is:pr+author:{username}{stateFilter}";
+                    var searchUrl = $"https://api.github.com/search/issues?q={Uri.EscapeDataString(query)}&sort=updated&order=desc&per_page=30";
+
+                    using var sReq = CreateRequest(HttpMethod.Get, searchUrl, token);
+                    using var sResp = await Http.SendAsync(sReq, ct);
+                    if (sResp.IsSuccessStatusCode)
+                    {
+                        var sBody = await sResp.Content.ReadAsStringAsync(ct);
+                        using var sDoc = JsonDocument.Parse(sBody);
+                        if (sDoc.RootElement.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
+                        {
+                            var missingOpenNumbers = new List<int>();
+                            foreach (var item in items.EnumerateArray())
+                            {
+                                var num = item.TryGetProperty("number", out var nEl) && nEl.ValueKind == JsonValueKind.Number
+                                    ? nEl.GetInt32()
+                                    : 0;
+                                if (num <= 0 || byNumber.ContainsKey(num))
+                                {
+                                    continue;
+                                }
+
+                                var state = ReadJsonString(item, "state");
+                                var isOpen = string.Equals(state, "open", StringComparison.OrdinalIgnoreCase);
+                                if (isOpen)
+                                {
+                                    missingOpenNumbers.Add(num);
+                                }
+                                else if (includeClosed)
+                                {
+                                    var isMerged = item.TryGetProperty("pull_request", out var prObj)
+                                        && prObj.ValueKind == JsonValueKind.Object
+                                        && prObj.TryGetProperty("merged_at", out var ma)
+                                        && ma.ValueKind == JsonValueKind.String
+                                        && !string.IsNullOrWhiteSpace(ma.GetString());
+
+                                    byNumber[num] = new PullRequestSummary
+                                    {
+                                        Number = num,
+                                        Title = ReadJsonString(item, "title"),
+                                        Body = ReadJsonString(item, "body"),
+                                        HtmlUrl = ReadJsonString(item, "html_url"),
+                                        State = state,
+                                        IsDraft = item.TryGetProperty("draft", out var dEl) && dEl.ValueKind == JsonValueKind.True,
+                                        IsMerged = isMerged,
+                                        BaseOwner = baseOwner,
+                                        BaseRepo = baseRepo,
+                                        UpdatedAt = ReadJsonDate(item, "updated_at"),
+                                    };
+                                }
+                            }
+
+                            foreach (var num in missingOpenNumbers.Take(15))
+                            {
+                                try
+                                {
+                                    var full = await GetPullRequestDetailAsync(token, baseOwner, baseRepo, num, ct);
+                                    byNumber[full.Number] = full;
+                                }
+                                catch
+                                {
+                                    // ignore individual lookup errors
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        return byNumber.Values
+            .OrderByDescending(p => p.IsOpen)
+            .ThenByDescending(p => p.UpdatedAt)
+            .ThenByDescending(p => p.Number)
+            .ToList();
+    }
+
+    public static async Task<PullRequestSummary> GetPullRequestDetailAsync(
+        string token,
+        string baseOwner,
+        string baseRepo,
+        int number,
+        CancellationToken ct = default)
+    {
+        var url = $"https://api.github.com/repos/{baseOwner}/{baseRepo}/pulls/{number}";
+        using var req = CreateRequest(HttpMethod.Get, url, token);
+        using var resp = await Http.SendAsync(req, ct);
+        var body = await resp.Content.ReadAsStringAsync(ct);
+
+        if (!resp.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException($"读取 PR #{number} 详情失败 (HTTP {(int)resp.StatusCode}): {ExtractError(body)}");
+        }
+
+        using var doc = JsonDocument.Parse(body);
+        return ParsePullRequestSummary(doc.RootElement, baseOwner, baseRepo);
+    }
+
+    public static async Task<List<PullRequestFileEntry>> GetPullRequestFilesAsync(
+        string token,
+        string baseOwner,
+        string baseRepo,
+        int number,
+        CancellationToken ct = default)
+    {
+        var url = $"https://api.github.com/repos/{baseOwner}/{baseRepo}/pulls/{number}/files?per_page=100";
+        using var req = CreateRequest(HttpMethod.Get, url, token);
+        using var resp = await Http.SendAsync(req, ct);
+        var body = await resp.Content.ReadAsStringAsync(ct);
+
+        if (!resp.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException($"读取 PR #{number} 文件列表失败 (HTTP {(int)resp.StatusCode}): {ExtractError(body)}");
+        }
+
+        var list = new List<PullRequestFileEntry>();
+        using var doc = JsonDocument.Parse(body);
+        if (doc.RootElement.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in doc.RootElement.EnumerateArray())
+            {
+                var filename = ReadJsonString(el, "filename");
+                if (string.IsNullOrWhiteSpace(filename))
+                {
+                    continue;
+                }
+
+                list.Add(new PullRequestFileEntry
+                {
+                    Filename = filename,
+                    Status = ReadJsonString(el, "status"),
+                    Additions = el.TryGetProperty("additions", out var aEl) && aEl.ValueKind == JsonValueKind.Number ? aEl.GetInt32() : 0,
+                    Deletions = el.TryGetProperty("deletions", out var dEl) && dEl.ValueKind == JsonValueKind.Number ? dEl.GetInt32() : 0,
+                });
+            }
+        }
+
+        return list;
+    }
+
+    public static async Task<PullRequestResult> UpdatePullRequestAsync(
+        string token,
+        string baseOwner,
+        string baseRepo,
+        int number,
+        string title,
+        string bodyText,
+        CancellationToken ct = default)
+    {
+        var payload = JsonSerializer.Serialize(new
+        {
+            title,
+            body = bodyText,
+        });
+
+        using var req = CreateRequest(HttpMethod.Patch, $"https://api.github.com/repos/{baseOwner}/{baseRepo}/pulls/{number}", token);
+        req.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+
+        using var resp = await Http.SendAsync(req, ct);
+        var respBody = await resp.Content.ReadAsStringAsync(ct);
+
+        if (!resp.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException($"更新 PR #{number} 信息失败 (HTTP {(int)resp.StatusCode}): {ExtractError(respBody)}");
+        }
+
+        using var doc = JsonDocument.Parse(respBody);
+        var root = doc.RootElement;
+        return new PullRequestResult
+        {
+            Number = root.TryGetProperty("number", out var nEl) && nEl.ValueKind == JsonValueKind.Number ? nEl.GetInt32() : number,
+            HtmlUrl = ReadJsonString(root, "html_url"),
+            Title = ReadJsonString(root, "title"),
+            AlreadyExisted = true,
+        };
+    }
+
+    private static PullRequestSummary ParsePullRequestSummary(JsonElement el, string fallbackBaseOwner, string fallbackBaseRepo)
+    {
+        var number = el.TryGetProperty("number", out var nEl) && nEl.ValueKind == JsonValueKind.Number ? nEl.GetInt32() : 0;
+        var state = ReadJsonString(el, "state");
+        var isMerged = el.TryGetProperty("merged_at", out var mEl)
+            && mEl.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(mEl.GetString());
+
+        var baseOwner = fallbackBaseOwner;
+        var baseRepo = fallbackBaseRepo;
+        var baseBranch = "master";
+        if (el.TryGetProperty("base", out var bObj) && bObj.ValueKind == JsonValueKind.Object)
+        {
+            var bRef = ReadJsonString(bObj, "ref");
+            if (!string.IsNullOrWhiteSpace(bRef))
+            {
+                baseBranch = bRef;
+            }
+
+            if (bObj.TryGetProperty("repo", out var brObj) && brObj.ValueKind == JsonValueKind.Object)
+            {
+                var rName = ReadJsonString(brObj, "name");
+                if (!string.IsNullOrWhiteSpace(rName)) baseRepo = rName;
+                if (brObj.TryGetProperty("owner", out var boObj) && boObj.ValueKind == JsonValueKind.Object)
+                {
+                    var oLogin = ReadJsonString(boObj, "login");
+                    if (!string.IsNullOrWhiteSpace(oLogin)) baseOwner = oLogin;
+                }
+            }
+        }
+
+        var headOwner = string.Empty;
+        var headRepo = string.Empty;
+        var headBranch = string.Empty;
+        var headSha = string.Empty;
+        if (el.TryGetProperty("head", out var hObj) && hObj.ValueKind == JsonValueKind.Object)
+        {
+            headBranch = ReadJsonString(hObj, "ref");
+            headSha = ReadJsonString(hObj, "sha");
+
+            if (hObj.TryGetProperty("repo", out var hrObj) && hrObj.ValueKind == JsonValueKind.Object)
+            {
+                headRepo = ReadJsonString(hrObj, "name");
+                if (hrObj.TryGetProperty("owner", out var hoObj) && hoObj.ValueKind == JsonValueKind.Object)
+                {
+                    headOwner = ReadJsonString(hoObj, "login");
+                }
+            }
+        }
+
+        return new PullRequestSummary
+        {
+            Number = number,
+            Title = ReadJsonString(el, "title"),
+            Body = ReadJsonString(el, "body"),
+            HtmlUrl = ReadJsonString(el, "html_url"),
+            State = string.IsNullOrWhiteSpace(state) ? "open" : state,
+            IsDraft = el.TryGetProperty("draft", out var dEl) && dEl.ValueKind == JsonValueKind.True,
+            IsMerged = isMerged,
+            BaseOwner = baseOwner,
+            BaseRepo = baseRepo,
+            BaseBranch = baseBranch,
+            HeadOwner = headOwner,
+            HeadRepo = headRepo,
+            HeadBranch = headBranch,
+            HeadSha = headSha,
+            UpdatedAt = ReadJsonDate(el, "updated_at"),
+        };
+    }
+
+    private static string ReadJsonString(JsonElement obj, string property)
+        => obj.TryGetProperty(property, out var el) && el.ValueKind == JsonValueKind.String
+            ? el.GetString() ?? string.Empty
+            : string.Empty;
+
+    private static DateTimeOffset ReadJsonDate(JsonElement obj, string property)
+        => obj.TryGetProperty(property, out var el)
+           && el.ValueKind == JsonValueKind.String
+           && DateTimeOffset.TryParse(el.GetString(), out var dt)
+            ? dt
+            : default;
 
     private static async Task<PullRequestResult?> FindOpenPullRequestAsync(
         string token,

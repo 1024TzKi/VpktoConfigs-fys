@@ -35,12 +35,16 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<BossMonsterRow> bossMonsters = [];
     private readonly ObservableCollection<EntWatchItemRow> entWatchItems = [];
     private readonly ObservableCollection<GitChangedFile> gitChanges = [];
+    private readonly ObservableCollection<PullRequestSummary> myPullRequests = [];
 
     private GitRepoInfo? currentGitRepo;
     private string? activeGitHubToken;
     private string? lastPrUrl;
     private string? lastAutoPrTitleAction;
     private string? lastAutoPrTitleMap;
+    private PullRequestSummary? activeEditingPr;
+    private bool isRefreshingMyPrs;
+    private string? lastMyPrsQueryKey;
 
     private string? activeBossPreviewSection;
     private int activeBossPreviewIndex = -1;
@@ -108,6 +112,7 @@ public partial class MainWindow : Window
         EntWatchItemsGrid.ItemsSource = entWatchItems;
 
         GitChangesGrid.ItemsSource = gitChanges;
+        MyPrsGrid.ItemsSource = myPullRequests;
 
         autoSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
         autoSaveTimer.Tick += AutoSaveTimer_Tick;
@@ -145,7 +150,7 @@ public partial class MainWindow : Window
             SaveWindowBounds();
         };
 
-        AppendLog("VpkToConfigs v2.2.12 已就绪。拖入 *_dir.vpk、创意工坊文件夹 或 .jsonc 即可开始。");
+        AppendLog("VpkToConfigs v2.3.2 已就绪。拖入 *_dir.vpk、创意工坊文件夹 或 .jsonc 即可开始。");
 
         if (!string.IsNullOrWhiteSpace(initialPath))
         {
@@ -3394,7 +3399,11 @@ public partial class MainWindow : Window
             RbProxyNone.IsChecked = string.Equals(proxy.Mode, "None", StringComparison.OrdinalIgnoreCase);
             RbProxyCustom.IsChecked = string.Equals(proxy.Mode, "Custom", StringComparison.OrdinalIgnoreCase);
 
-            SelectComboValue(ProxyProtocolCombo, string.IsNullOrWhiteSpace(proxy.Protocol) ? "http" : proxy.Protocol);
+            var loadedProto = string.Equals(proxy.Protocol, "socks5", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(proxy.Protocol, "socks5h", StringComparison.OrdinalIgnoreCase)
+                ? "socks5"
+                : "http";
+            SelectComboValue(ProxyProtocolCombo, loadedProto);
             ProxyHostBox.Text = string.IsNullOrWhiteSpace(proxy.Host) ? "127.0.0.1" : proxy.Host;
             ProxyPortBox.Text = Math.Clamp(proxy.Port, 1, 65535).ToString(CultureInfo.InvariantCulture);
         }
@@ -3484,9 +3493,13 @@ public partial class MainWindow : Window
             try
             {
                 var scheme = uri.Scheme.ToLowerInvariant();
-                if (scheme is "http" or "https" or "socks5")
+                if (scheme is "socks5" or "socks5h")
                 {
-                    SelectComboValue(ProxyProtocolCombo, scheme);
+                    SelectComboValue(ProxyProtocolCombo, "socks5");
+                }
+                else if (scheme is "http" or "https")
+                {
+                    SelectComboValue(ProxyProtocolCombo, "http");
                 }
 
                 ProxyHostBox.Text = uri.Host;
@@ -5715,6 +5728,20 @@ public partial class MainWindow : Window
         {
             FlushPendingAutoSavesSync();
             await RefreshGitStatusAsync(silent: true);
+            await RefreshMyPrsAsync(silent: true, force: false);
+        }
+    }
+
+    private async void GitLeftTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || !ReferenceEquals(e.OriginalSource, GitLeftTabs))
+        {
+            return;
+        }
+
+        if (ReferenceEquals(GitLeftTabs.SelectedItem, MyPrsSubTab) && !isBusy)
+        {
+            await RefreshMyPrsAsync(silent: true, force: false);
         }
     }
 
@@ -5763,6 +5790,8 @@ public partial class MainWindow : Window
                     GhBaseBranchBox.Text = defBranch;
                 }
             }
+
+            await RefreshMyPrsAsync(silent: true, force: true);
         }
         catch (Exception ex)
         {
@@ -5787,6 +5816,18 @@ public partial class MainWindow : Window
         settings.Save();
 
         UpdateGitHubAuthUi();
+        myPullRequests.Clear();
+        lastMyPrsQueryKey = null;
+        MyPrsSubTab.Header = "我的 PR (0)";
+        MyPrsStatusText.Text = "登录后将显示当前账号提交到主仓库的 PR";
+        MyPrDetailBox.Clear();
+        BtnOpenSelectedPr.IsEnabled = false;
+        BtnContinueEditPr.IsEnabled = false;
+        if (activeEditingPr is not null)
+        {
+            ExitEditPrMode(refillTemplate: true);
+        }
+
         AppendLog("已退出 GitHub 登录并清除本地加密凭据。");
         SetStatus("已退出 GitHub", StatusKind.Ready);
     }
@@ -5796,6 +5837,7 @@ public partial class MainWindow : Window
         if (!isBusy)
         {
             await RefreshGitStatusAsync(silent: false);
+            await RefreshMyPrsAsync(silent: true, force: true);
         }
     }
 
@@ -5809,6 +5851,7 @@ public partial class MainWindow : Window
             BtnSwitchToBaseBranch.Visibility = Visibility.Collapsed;
             gitChanges.Clear();
             GitChangesTitleText.Text = "本地变更文件（0 项）";
+            GitChangesSubTab.Header = "本地变更文件 (0)";
             GitDiffPreviewBox.Clear();
             return;
         }
@@ -5824,6 +5867,7 @@ public partial class MainWindow : Window
                 BtnSwitchToBaseBranch.Visibility = Visibility.Collapsed;
                 gitChanges.Clear();
                 GitChangesTitleText.Text = "本地变更文件（0 项）";
+                GitChangesSubTab.Header = "本地变更文件 (0)";
                 GitDiffPreviewBox.Clear();
                 if (!silent)
                 {
@@ -5889,7 +5933,15 @@ public partial class MainWindow : Window
             }
 
             GitChangesTitleText.Text = $"本地变更文件（{gitChanges.Count} 项）";
+            GitChangesSubTab.Header = $"本地变更文件 ({gitChanges.Count})";
             GitDiffPreviewBox.Clear();
+
+            if (activeEditingPr is { } editPr
+                && !string.Equals(info.CurrentBranch, editPr.HeadBranch, StringComparison.Ordinal))
+            {
+                AppendLog($"! 检测到本地分支已切换为 {info.CurrentBranch}（原继续修改 PR #{editPr.Number} 分支为 {editPr.HeadBranch}），已自动退出继续修改模式。");
+                ExitEditPrMode(refillTemplate: false);
+            }
 
             // Do not overwrite PR title/body when switching tabs or refreshing status
             FillPrTemplateFromContext(overwriteExistingTitleAndBody: false);
@@ -6054,6 +6106,16 @@ public partial class MainWindow : Window
 
     private void GhFillPrTemplate_Click(object sender, RoutedEventArgs e)
     {
+        if (activeEditingPr is { } editPr)
+        {
+            var (action, map) = SplitPrTitle(editPr.Title);
+            PrTitleActionBox.Text = action;
+            PrTitleMapBox.Text = map;
+            PrBodyBox.Text = editPr.Body;
+            SetStatus($"已恢复 PR #{editPr.Number} 原标题与说明", StatusKind.Success);
+            return;
+        }
+
         FillPrTemplateFromContext(overwriteExistingTitleAndBody: true, preserveExistingBody: false);
     }
 
@@ -6067,9 +6129,24 @@ public partial class MainWindow : Window
             map = InferMapNameFromChanges(selected);
         }
 
-        var actionTitle = BuildPrActionTitle(selected);
         var mapTitle = map ?? string.Empty;
         var now = DateTime.Now;
+
+        // While continuing to edit an existing PR, never overwrite its locked branch, title, or body automatically
+        if (activeEditingPr is { } editPr)
+        {
+            PrBranchBox.Text = editPr.HeadBranch;
+            if (string.IsNullOrWhiteSpace(PrCommitMsgBox.Text))
+            {
+                PrCommitMsgBox.Text = !string.IsNullOrWhiteSpace(mapTitle)
+                    ? $"update {mapTitle} {now:yyyy-MM-dd HH:mm}"
+                    : $"update pr #{editPr.Number} {now:yyyy-MM-dd HH:mm}";
+            }
+
+            return;
+        }
+
+        var actionTitle = BuildPrActionTitle(selected);
 
         if (overwriteExistingTitleAndBody || string.IsNullOrWhiteSpace(PrBranchBox.Text))
         {
@@ -6230,6 +6307,68 @@ public partial class MainWindow : Window
             : $"{normalizedAction}: {map}";
     }
 
+    internal static (string Action, string Map) SplitPrTitle(string? fullTitle)
+    {
+        var raw = (fullTitle ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(raw))
+        {
+            return (string.Empty, string.Empty);
+        }
+
+        var asciiIdx = raw.IndexOf(':');
+        var cnIdx = raw.IndexOf('：');
+        var sepIdx = asciiIdx >= 0 && cnIdx >= 0
+            ? Math.Min(asciiIdx, cnIdx)
+            : Math.Max(asciiIdx, cnIdx);
+
+        if (sepIdx < 0)
+        {
+            return (raw, string.Empty);
+        }
+
+        var action = raw[..sepIdx].Trim();
+        var map = raw[(sepIdx + 1)..].Trim();
+        return (action, map);
+    }
+
+    internal static string? InferMapNameFromPr(PullRequestSummary pr, IReadOnlyList<PullRequestFileEntry>? files)
+    {
+        if (files is { Count: > 0 })
+        {
+            foreach (var f in files)
+            {
+                var path = f.Filename.Replace('\\', '/').ToLowerInvariant();
+                if (path.Contains("/map-configs/", StringComparison.Ordinal)
+                    || path.StartsWith("map-configs/", StringComparison.Ordinal)
+                    || path.Contains("/rewards/", StringComparison.Ordinal)
+                    || path.StartsWith("rewards/", StringComparison.Ordinal)
+                    || path.Contains("/translations/", StringComparison.Ordinal)
+                    || path.StartsWith("translations/", StringComparison.Ordinal)
+                    || path.Contains("/bosses/", StringComparison.Ordinal)
+                    || path.StartsWith("bosses/", StringComparison.Ordinal))
+                {
+                    var stem = Path.GetFileNameWithoutExtension(f.Filename);
+                    if (!string.IsNullOrWhiteSpace(stem))
+                    {
+                        return stem;
+                    }
+                }
+            }
+        }
+
+        var (_, mapPart) = SplitPrTitle(pr.Title);
+        if (!string.IsNullOrWhiteSpace(mapPart))
+        {
+            var token = mapPart.Split([' ', '\t', '('], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
+            if (!string.IsNullOrWhiteSpace(token) && token.All(c => char.IsLetterOrDigit(c) || c is '_' or '-' or '.'))
+            {
+                return token;
+            }
+        }
+
+        return null;
+    }
+
     internal static string BuildPrActionTitle(IReadOnlyList<GitChangedFile> files)
     {
         var hasAddedMapConfig = false;
@@ -6341,6 +6480,11 @@ public partial class MainWindow : Window
 
             await GitService.SwitchBranchAsync(currentGitRepo.GitRoot, baseBranch);
             ClearPendingAutoSaves();
+            if (activeEditingPr is not null)
+            {
+                ExitEditPrMode(refillTemplate: true);
+            }
+
             SyncExistingRepoConfigsIfNeeded(force: true);
             await RefreshGitStatusAsync(silent: true);
             AppendLog($"√ 已切换回主分支: {baseBranch}");
@@ -6413,6 +6557,542 @@ public partial class MainWindow : Window
         }
     }
 
+    // ------------------------------------------------------------------ My Submitted PRs & Continue Editing
+
+    private async void GhRefreshMyPrs_Click(object sender, RoutedEventArgs e)
+    {
+        if (!isBusy)
+        {
+            await RefreshMyPrsAsync(silent: false, force: true);
+        }
+    }
+
+    private async void MyPrsFilterCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || isBusy)
+        {
+            return;
+        }
+
+        await RefreshMyPrsAsync(silent: true, force: true);
+    }
+
+    private async Task RefreshMyPrsAsync(bool silent, bool force)
+    {
+        if (isRefreshingMyPrs || MyPrsSubTab is null)
+        {
+            return;
+        }
+
+        var token = activeGitHubToken;
+        var username = settings.GitHub.Username;
+        if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(username))
+        {
+            myPullRequests.Clear();
+            MyPrsSubTab.Header = "我的 PR (0)";
+            MyPrsStatusText.Text = "请先在上方登录 GitHub 账号以查看已提交的 PR";
+            MyPrDetailBox.Clear();
+            BtnOpenSelectedPr.IsEnabled = false;
+            BtnContinueEditPr.IsEnabled = false;
+            return;
+        }
+
+        if (!TryParseOwnerRepo(GhBaseRepoBox.Text, out var baseOwner, out var baseRepo))
+        {
+            myPullRequests.Clear();
+            MyPrsSubTab.Header = "我的 PR (0)";
+            MyPrsStatusText.Text = "请先在右上角填写「源仓库 (PR目标)」(owner/repo)";
+            return;
+        }
+
+        var includeClosed = (MyPrsFilterCombo?.SelectedItem as ComboBoxItem)?.Tag?.ToString() == "all";
+        var queryKey = $"{baseOwner}/{baseRepo}|{username}|{(includeClosed ? "all" : "open")}";
+        if (!force && string.Equals(queryKey, lastMyPrsQueryKey, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        isRefreshingMyPrs = true;
+        if (BtnRefreshMyPrs is not null)
+        {
+            BtnRefreshMyPrs.IsEnabled = false;
+        }
+
+        MyPrsStatusText.Text = $"正在查询 @{username} 在 {baseOwner}/{baseRepo} 的 PR ...";
+        try
+        {
+            var prevSelectedNumber = (MyPrsGrid.SelectedItem as PullRequestSummary)?.Number;
+            var list = await GitHubService.ListUserPullRequestsAsync(token, baseOwner, baseRepo, username, includeClosed);
+
+            myPullRequests.Clear();
+            foreach (var pr in list)
+            {
+                myPullRequests.Add(pr);
+            }
+
+            lastMyPrsQueryKey = queryKey;
+            var openCount = list.Count(p => p.IsOpen);
+            MyPrsSubTab.Header = includeClosed
+                ? $"我的 PR ({openCount}/{list.Count})"
+                : $"我的 PR ({openCount})";
+
+            MyPrsStatusText.Text = list.Count == 0
+                ? $"在 {baseOwner}/{baseRepo} 暂无 @{username} 的{(includeClosed ? "" : "进行中")} PR"
+                : $"{baseOwner}/{baseRepo} · 共 {list.Count} 个 PR（进行中 {openCount} 个）";
+
+            // Sync currently editing PR metadata if still in list
+            if (activeEditingPr is { } editPr)
+            {
+                var updated = list.FirstOrDefault(p => p.Number == editPr.Number);
+                if (updated is not null)
+                {
+                    if (!updated.IsOpen)
+                    {
+                        AppendLog($"! 正在编辑的 PR #{editPr.Number} 在远端状态已变为「{updated.StateLabel}」，已自动退出继续修改模式。");
+                        ExitEditPrMode(refillTemplate: false);
+                    }
+                    else
+                    {
+                        editPr.Title = updated.Title;
+                        editPr.Body = updated.Body;
+                        editPr.HeadSha = updated.HeadSha;
+                    }
+                }
+            }
+
+            if (prevSelectedNumber.HasValue)
+            {
+                var reselect = myPullRequests.FirstOrDefault(p => p.Number == prevSelectedNumber.Value);
+                if (reselect is not null)
+                {
+                    MyPrsGrid.SelectedItem = reselect;
+                }
+            }
+            else if (myPullRequests.Count > 0)
+            {
+                MyPrsGrid.SelectedIndex = 0;
+            }
+            else
+            {
+                MyPrDetailBox.Text = "暂无符合条件的 PR。\n\n提示：可切换左上角下拉框为「全部历史 (All)」查看已合并/已关闭的历史 PR。";
+                BtnOpenSelectedPr.IsEnabled = false;
+                BtnContinueEditPr.IsEnabled = false;
+            }
+
+            if (!silent)
+            {
+                AppendLog($"√ 已刷新 {baseOwner}/{baseRepo} 的个人 PR 列表：共 {list.Count} 个（进行中 {openCount} 个）。");
+                SetStatus($"已加载 {list.Count} 个 PR", StatusKind.Success);
+            }
+        }
+        catch (Exception ex)
+        {
+            MyPrsStatusText.Text = $"查询 PR 失败: {ex.Message}";
+            if (!silent)
+            {
+                AppendLog($"× 获取主仓库 PR 列表失败: {ex.Message}");
+                SetStatus("获取 PR 列表失败", StatusKind.Error);
+            }
+        }
+        finally
+        {
+            isRefreshingMyPrs = false;
+            if (BtnRefreshMyPrs is not null)
+            {
+                BtnRefreshMyPrs.IsEnabled = true;
+            }
+        }
+    }
+
+    private async void MyPrsGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (MyPrsGrid.SelectedItem is not PullRequestSummary pr)
+        {
+            BtnOpenSelectedPr.IsEnabled = false;
+            BtnContinueEditPr.IsEnabled = false;
+            MyPrDetailBox.Clear();
+            return;
+        }
+
+        BtnOpenSelectedPr.IsEnabled = !string.IsNullOrWhiteSpace(pr.HtmlUrl);
+        BtnContinueEditPr.IsEnabled = pr.IsOpen;
+        RenderPrDetailSummary(pr, loadingFiles: pr.CachedFiles is null);
+
+        var token = activeGitHubToken;
+        if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(pr.BaseOwner) || string.IsNullOrWhiteSpace(pr.BaseRepo))
+        {
+            return;
+        }
+
+        if (pr.CachedFiles is not null && !string.IsNullOrWhiteSpace(pr.HeadBranch))
+        {
+            return;
+        }
+
+        try
+        {
+            if (string.IsNullOrWhiteSpace(pr.HeadBranch))
+            {
+                var detail = await GitHubService.GetPullRequestDetailAsync(token, pr.BaseOwner, pr.BaseRepo, pr.Number);
+                pr.Title = detail.Title;
+                pr.Body = detail.Body;
+                pr.BaseBranch = detail.BaseBranch;
+                pr.HeadOwner = detail.HeadOwner;
+                pr.HeadRepo = detail.HeadRepo;
+                pr.HeadBranch = detail.HeadBranch;
+                pr.HeadSha = detail.HeadSha;
+                MyPrsGrid.Items.Refresh();
+            }
+
+            pr.CachedFiles ??= await GitHubService.GetPullRequestFilesAsync(token, pr.BaseOwner, pr.BaseRepo, pr.Number);
+
+            if (ReferenceEquals(MyPrsGrid.SelectedItem, pr))
+            {
+                RenderPrDetailSummary(pr, loadingFiles: false);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (ReferenceEquals(MyPrsGrid.SelectedItem, pr))
+            {
+                MyPrDetailBox.Text = $"读取 PR #{pr.Number} 详情失败: {ex.Message}";
+            }
+        }
+    }
+
+    private void RenderPrDetailSummary(PullRequestSummary pr, bool loadingFiles)
+    {
+        var inferredMap = InferMapNameFromPr(pr, pr.CachedFiles);
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"PR #{pr.Number}  [{pr.StateLabel}]  {pr.Title}");
+        var headDesc = !string.IsNullOrWhiteSpace(pr.HeadBranch)
+            ? $"{pr.HeadOwner}/{pr.HeadRepo}:{pr.HeadBranch}"
+            : "(读取中...)";
+        sb.AppendLine($"分支: {headDesc}  ->  {pr.BaseOwner}/{pr.BaseRepo}:{pr.BaseBranch}");
+        if (!string.IsNullOrWhiteSpace(inferredMap))
+        {
+            sb.AppendLine($"识别地图: {inferredMap}");
+        }
+
+        sb.AppendLine($"链接: {pr.HtmlUrl}");
+        sb.AppendLine();
+
+        if (loadingFiles)
+        {
+            sb.AppendLine("正在加载此 PR 的变更文件列表...");
+        }
+        else if (pr.CachedFiles is { Count: > 0 } files)
+        {
+            sb.AppendLine($"包含文件 ({files.Count} 项):");
+            foreach (var f in files)
+            {
+                sb.AppendLine($"  [{f.StatusTag}] {f.Filename}  (+{f.Additions}/-{f.Deletions})");
+            }
+        }
+        else
+        {
+            sb.AppendLine("包含文件: (无记录)");
+        }
+
+        if (!string.IsNullOrWhiteSpace(pr.Body))
+        {
+            sb.AppendLine();
+            sb.AppendLine("--- PR 说明 ---");
+            sb.AppendLine(pr.Body.Trim());
+        }
+
+        MyPrDetailBox.Text = sb.ToString().TrimEnd();
+    }
+
+    private void GhOpenSelectedPr_Click(object sender, RoutedEventArgs e)
+    {
+        if (MyPrsGrid.SelectedItem is PullRequestSummary pr && !string.IsNullOrWhiteSpace(pr.HtmlUrl))
+        {
+            Process.Start(new ProcessStartInfo(pr.HtmlUrl) { UseShellExecute = true });
+        }
+    }
+
+    private async void MyPrsGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (MyPrsGrid.SelectedItem is PullRequestSummary pr && pr.IsOpen)
+        {
+            await ContinueEditSelectedPrAsync(pr);
+        }
+    }
+
+    private async void GhContinueEditPr_Click(object sender, RoutedEventArgs e)
+    {
+        if (MyPrsGrid.SelectedItem is PullRequestSummary pr)
+        {
+            await ContinueEditSelectedPrAsync(pr);
+        }
+    }
+
+    private async Task ContinueEditSelectedPrAsync(PullRequestSummary pr)
+    {
+        if (isBusy)
+        {
+            return;
+        }
+
+        FlushPendingAutoSavesSync();
+
+        if (string.IsNullOrWhiteSpace(activeGitHubToken) || string.IsNullOrWhiteSpace(settings.GitHub.Username))
+        {
+            ThemedDialog.Show(this, "请先登录 GitHub 账号。", "尚未登录", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        if (!pr.IsOpen)
+        {
+            ThemedDialog.Show(this, $"PR #{pr.Number} 当前状态为「{pr.StateLabel}」，无法向已合并或已关闭的 PR 追加 Commit。", "无法继续修改", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (currentGitRepo is null)
+        {
+            await RefreshGitStatusAsync(silent: false);
+            if (currentGitRepo is null)
+            {
+                ThemedDialog.Show(this, "请先在工作台设置有效的本地 Git 配置仓库根目录。", "Git 不可用", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+        }
+
+        var token = activeGitHubToken!;
+        var gitRoot = currentGitRepo.GitRoot;
+
+        SetBusy(true, $"正在检出 PR #{pr.Number} 分支...");
+        MainProgress.IsIndeterminate = true;
+        try
+        {
+            // Fetch latest PR detail & changed files from GitHub
+            var latest = await GitHubService.GetPullRequestDetailAsync(token, pr.BaseOwner, pr.BaseRepo, pr.Number);
+            if (!latest.IsOpen)
+            {
+                ThemedDialog.Show(this, $"PR #{latest.Number} 在 GitHub 上已变为「{latest.StateLabel}」，无法继续修改。", "PR 状态已变更", MessageBoxButton.OK, MessageBoxImage.Information);
+                await RefreshMyPrsAsync(silent: true, force: true);
+                return;
+            }
+
+            if (!latest.CanContinueEditing)
+            {
+                ThemedDialog.Show(this, $"PR #{latest.Number} 的源分支仓库信息缺失（可能 Fork 已被删除），无法检出继续修改。", "无法检出源分支", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            var prFiles = await GitHubService.GetPullRequestFilesAsync(token, latest.BaseOwner, latest.BaseRepo, latest.Number);
+            latest.CachedFiles = prFiles;
+
+            // Protect uncommitted local changes before switching branches
+            var dirtyCount = await GitService.CountUncommittedChangesAsync(gitRoot);
+            if (dirtyCount > 0 && !string.Equals(currentGitRepo.CurrentBranch, latest.HeadBranch, StringComparison.Ordinal))
+            {
+                SetBusy(false);
+                MainProgress.IsIndeterminate = false;
+                var choice = ThemedDialog.Show(
+                    this,
+                    $"本地仓库当前有 {dirtyCount} 个未提交的文件改动。\n\n是否先通过 git stash 自动暂存这些改动，再切换到 PR #{latest.Number} 的分支 ({latest.HeadBranch})？\n（选择「否」将取消本次切换，保留当前改动）",
+                    "工作区存在未提交改动",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning,
+                    MessageBoxResult.No);
+
+                if (choice != MessageBoxResult.Yes)
+                {
+                    return;
+                }
+
+                SetBusy(true, $"正在暂存本地改动并检出 PR #{latest.Number}...");
+                MainProgress.IsIndeterminate = true;
+                await GitService.StashWorkingTreeAsync(
+                    gitRoot,
+                    $"vpktoconfigs-before-pr-{latest.Number}",
+                    msg => Dispatcher.InvokeAsync(() => AppendLog(msg)));
+            }
+
+            AppendLog($"--- 开始检出 PR #{latest.Number}: {latest.Title} ---");
+            var headSha = await GitService.CheckoutPrBranchAsync(
+                gitRoot,
+                latest.HeadOwner,
+                latest.HeadRepo,
+                latest.HeadBranch,
+                token,
+                msg => Dispatcher.InvokeAsync(() => AppendLog(msg)));
+
+            ClearPendingAutoSaves();
+
+            var inferredMap = InferMapNameFromPr(latest, prFiles);
+            EnterEditPrMode(latest, inferredMap);
+
+            // Sync all editor tabs to reflect the checked-out PR branch's config files
+            var repoDir = RepoPathBox.Text.Trim();
+            if (!string.IsNullOrWhiteSpace(inferredMap) && RepoWriter.IsValid(repoDir))
+            {
+                var prevMap = MapNameBox.Text.Trim();
+                var mapSwitched = !string.Equals(prevMap, inferredMap, StringComparison.OrdinalIgnoreCase);
+
+                suppressSync = true;
+                try
+                {
+                    MapNameBox.Text = inferredMap;
+                }
+                finally
+                {
+                    suppressSync = false;
+                }
+
+                lastSyncedRepoMapKey = $"{Path.GetFullPath(repoDir)}|{inferredMap}";
+                var existing = RepoReader.Load(repoDir, inferredMap);
+                ApplyExistingRepoConfigs(existing, inferredMap, clearAuthorIfMissing: true, syncStandaloneTranslations: loadedPath is null || mapSwitched);
+            }
+            else
+            {
+                SyncExistingRepoConfigsIfNeeded(force: true);
+            }
+
+            await RefreshGitStatusAsync(silent: true);
+            GitLeftTabs.SelectedItem = GitChangesSubTab;
+
+            var mapNotice = !string.IsNullOrWhiteSpace(inferredMap) ? $"并加载地图 {inferredMap} 的现有配置" : "并同步仓库配置";
+            AppendLog($"√ 已进入继续修改 PR #{latest.Number} 模式（分支 {latest.HeadBranch} @ {headSha}），{mapNotice}。现在可直接前往各标签页修改，完成后回到本页点击「提交新 Commit 并更新 PR #{latest.Number}」。");
+            SetStatus($"正在修改 PR #{latest.Number}", StatusKind.Success);
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"× 检出 PR #{pr.Number} 失败: {ex.Message}");
+            SetStatus("检出 PR 失败", StatusKind.Error);
+            ThemedDialog.Show(this, $"检出 PR #{pr.Number} 分支失败：\n{ex.Message}", "检出 PR 失败", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            MainProgress.IsIndeterminate = false;
+            SetBusy(false);
+        }
+    }
+
+    private void EnterEditPrMode(PullRequestSummary pr, string? inferredMap)
+    {
+        activeEditingPr = pr;
+        var (action, map) = SplitPrTitle(pr.Title);
+        PrTitleActionBox.Text = action;
+        PrTitleMapBox.Text = !string.IsNullOrWhiteSpace(map) ? map : (inferredMap ?? string.Empty);
+        PrBodyBox.Text = pr.Body;
+
+        var now = DateTime.Now;
+        PrCommitMsgBox.Text = !string.IsNullOrWhiteSpace(inferredMap)
+            ? $"update {inferredMap} {now:yyyy-MM-dd HH:mm}"
+            : $"update pr #{pr.Number} {now:yyyy-MM-dd HH:mm}";
+
+        UpdateEditPrModeUi();
+    }
+
+    private void ExitEditPrMode(bool refillTemplate)
+    {
+        activeEditingPr = null;
+        UpdateEditPrModeUi();
+        if (refillTemplate)
+        {
+            FillPrTemplateFromContext(overwriteExistingTitleAndBody: true, preserveExistingBody: false);
+        }
+    }
+
+    private void UpdateEditPrModeUi()
+    {
+        if (activeEditingPr is { } pr)
+        {
+            PrFormTitleText.Text = $"继续修改 Pull Request #{pr.Number}";
+            BtnFillPrTemplate.Content = "恢复 PR 原标题/说明";
+            EditPrBannerTitleText.Text = $"正在继续修改 PR #{pr.Number}（{pr.BaseOwner}/{pr.BaseRepo}）";
+            EditPrBannerDetailText.Text = $"分支 {pr.HeadBranch} -> {pr.BaseBranch} · 新 Commit 直接追加到此 PR";
+            EditPrBanner.Visibility = Visibility.Visible;
+
+            PrBranchBox.Text = pr.HeadBranch;
+            PrBranchBox.IsReadOnly = true;
+            ChkAutoCreateBranch.IsChecked = false;
+            ChkAutoCreateBranch.IsEnabled = false;
+            ChkAutoCreateBranch.ToolTip = $"正在继续修改 PR #{pr.Number}，将直接提交到现有分支 {pr.HeadBranch}";
+            BtnCreatePr.Content = $"提交新 Commit 并更新 PR #{pr.Number}";
+        }
+        else
+        {
+            PrFormTitleText.Text = "提交并创建 Pull Request";
+            BtnFillPrTemplate.Content = "按当前地图填充";
+            EditPrBanner.Visibility = Visibility.Collapsed;
+
+            PrBranchBox.IsReadOnly = false;
+            ChkAutoCreateBranch.IsEnabled = true;
+            ChkAutoCreateBranch.IsChecked = settings.GitHub.AutoCreateBranch;
+            ChkAutoCreateBranch.ToolTip = null;
+            BtnCreatePr.Content = "提交并推送 PR 到源仓库";
+        }
+    }
+
+    private void OpenEditingPr_Click(object sender, RoutedEventArgs e)
+    {
+        if (activeEditingPr is { } pr && !string.IsNullOrWhiteSpace(pr.HtmlUrl))
+        {
+            Process.Start(new ProcessStartInfo(pr.HtmlUrl) { UseShellExecute = true });
+        }
+    }
+
+    private async void ExitEditPrMode_Click(object sender, RoutedEventArgs e)
+    {
+        if (isBusy || activeEditingPr is null)
+        {
+            return;
+        }
+
+        var pr = activeEditingPr;
+        var baseBranch = string.IsNullOrWhiteSpace(GhBaseBranchBox.Text) ? "master" : GhBaseBranchBox.Text.Trim();
+        var shouldSwitchBack = false;
+
+        if (currentGitRepo is not null && string.Equals(currentGitRepo.CurrentBranch, pr.HeadBranch, StringComparison.Ordinal))
+        {
+            var dirty = await GitService.CountUncommittedChangesAsync(currentGitRepo.GitRoot);
+            if (dirty == 0 && await GitService.LocalBranchExistsAsync(currentGitRepo.GitRoot, baseBranch))
+            {
+                var ans = ThemedDialog.Show(
+                    this,
+                    $"即将退出继续修改 PR #{pr.Number} 模式。\n当前工作区干净，是否同时切回主分支 ({baseBranch})？",
+                    "退出继续修改模式",
+                    MessageBoxButton.YesNoCancel,
+                    MessageBoxImage.Question,
+                    MessageBoxResult.Yes);
+
+                if (ans == MessageBoxResult.Cancel)
+                {
+                    return;
+                }
+
+                shouldSwitchBack = ans == MessageBoxResult.Yes;
+            }
+        }
+
+        ExitEditPrMode(refillTemplate: true);
+
+        if (shouldSwitchBack && currentGitRepo is not null)
+        {
+            try
+            {
+                await GitService.SwitchBranchAsync(currentGitRepo.GitRoot, baseBranch);
+                ClearPendingAutoSaves();
+                SyncExistingRepoConfigsIfNeeded(force: true);
+                await RefreshGitStatusAsync(silent: true);
+                AppendLog($"√ 已退出继续修改 PR #{pr.Number} 并切回主分支: {baseBranch}");
+                SetStatus($"已切回 {baseBranch}", StatusKind.Success);
+                return;
+            }
+            catch (Exception ex)
+            {
+                AppendLog($"! 已退出编辑模式，但切回 {baseBranch} 失败: {ex.Message}");
+            }
+        }
+
+        AppendLog($"已退出继续修改 PR #{pr.Number} 模式，恢复为新建 PR 模式。");
+        SetStatus("已退出 PR 编辑模式", StatusKind.Ready);
+    }
+
     private async void GhCommitAndPr_Click(object sender, RoutedEventArgs e)
     {
         if (isBusy)
@@ -6438,6 +7118,154 @@ public partial class MainWindow : Window
             }
         }
 
+        var token = activeGitHubToken!;
+        var gitRoot = currentGitRepo.GitRoot;
+        var origBranch = currentGitRepo.CurrentBranch;
+        var ghUser = settings.GitHub.Username;
+        var ghEmail = settings.GitHub.Email;
+        var switchBack = ChkSwitchBackBranch.IsChecked == true;
+
+        var commitMsg = PrCommitMsgBox.Text.Trim();
+        var prTitleAction = PrTitleActionBox.Text.Trim();
+        var prTitleMap = PrTitleMapBox.Text.Trim();
+        var prTitle = ComposePrTitle(prTitleAction, prTitleMap);
+        var prBody = PrBodyBox.Text;
+        var selectedFiles = gitChanges.Where(f => f.IsSelected).Select(f => f.RelativePath).ToList();
+
+        // ---------------- Mode A: Continue editing an existing PR ----------------
+        if (activeEditingPr is { } editPr)
+        {
+            var titleChanged = !string.Equals(prTitle, editPr.Title, StringComparison.Ordinal);
+            var bodyChanged = !string.Equals(
+                prBody.Replace("\r\n", "\n"),
+                (editPr.Body ?? string.Empty).Replace("\r\n", "\n"),
+                StringComparison.Ordinal);
+
+            if (string.IsNullOrWhiteSpace(prTitleAction))
+            {
+                ThemedDialog.Show(this, "请填写 PR 标题（操作类型）。", "信息不完整", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            if (selectedFiles.Count == 0)
+            {
+                if (!titleChanged && !bodyChanged)
+                {
+                    ThemedDialog.Show(this, "没有勾选任何待提交的变更文件，且 PR 标题与说明均未修改。\n请先在配置标签页修改内容并刷新状态。", "无可提交更改", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                SetBusy(true, $"正在更新 PR #{editPr.Number} 标题与说明...");
+                MainProgress.IsIndeterminate = true;
+                try
+                {
+                    var updatedPr = await GitHubService.UpdatePullRequestAsync(
+                        token, editPr.BaseOwner, editPr.BaseRepo, editPr.Number, prTitle, prBody);
+
+                    editPr.Title = prTitle;
+                    editPr.Body = prBody;
+                    lastPrUrl = !string.IsNullOrWhiteSpace(updatedPr.HtmlUrl) ? updatedPr.HtmlUrl : editPr.HtmlUrl;
+                    PrResultTitleText.Text = $"√ 已更新 PR #{editPr.Number} 的标题与说明";
+                    PrResultUrlText.Text = lastPrUrl;
+                    PrResultBanner.Visibility = Visibility.Visible;
+
+                    AppendLog($"√ 已更新 PR #{editPr.Number} 标题/说明: {lastPrUrl}");
+                    SetStatus($"PR #{editPr.Number} 已更新", StatusKind.Success);
+                    await RefreshMyPrsAsync(silent: true, force: true);
+                }
+                catch (Exception ex)
+                {
+                    AppendLog($"× 更新 PR #{editPr.Number} 失败: {ex.Message}");
+                    SetStatus("更新 PR 失败", StatusKind.Error);
+                    ThemedDialog.Show(this, ex.Message, $"更新 PR #{editPr.Number} 失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+                finally
+                {
+                    MainProgress.IsIndeterminate = false;
+                    SetBusy(false);
+                }
+
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(commitMsg))
+            {
+                ThemedDialog.Show(this, "请填写本次追加提交的 Commit 信息。", "信息不完整", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            settings.GitHub.SwitchBackAfterPush = switchBack;
+            settings.Save();
+
+            SetBusy(true, $"正在提交新 Commit 并更新 PR #{editPr.Number}...");
+            MainProgress.IsIndeterminate = true;
+            try
+            {
+                AppendLog($"--- 开始向 PR #{editPr.Number} 追加 Commit ({editPr.HeadOwner}/{editPr.HeadRepo}:{editPr.HeadBranch}) ---");
+
+                var commitHash = await GitService.CommitAndPushToExistingPrBranchAsync(
+                    gitRoot,
+                    editPr.HeadBranch,
+                    editPr.BaseBranch,
+                    selectedFiles,
+                    commitMsg,
+                    editPr.HeadOwner,
+                    editPr.HeadRepo,
+                    token,
+                    ghUser,
+                    ghEmail,
+                    switchBack,
+                    msg => Dispatcher.InvokeAsync(() => AppendLog(msg)));
+
+                ClearPendingAutoSaves();
+
+                if (titleChanged || bodyChanged)
+                {
+                    AppendLog($"正在同步更新 PR #{editPr.Number} 的标题与说明 ...");
+                    await GitHubService.UpdatePullRequestAsync(
+                        token, editPr.BaseOwner, editPr.BaseRepo, editPr.Number, prTitle, prBody);
+                    editPr.Title = prTitle;
+                    editPr.Body = prBody;
+                }
+
+                lastPrUrl = editPr.HtmlUrl;
+                PrResultTitleText.Text = $"√ 已追加 Commit ({commitHash}) 并更新 PR #{editPr.Number}";
+                PrResultUrlText.Text = editPr.HtmlUrl;
+                PrResultBanner.Visibility = Visibility.Visible;
+
+                AppendLog($"√ 新 Commit ({commitHash}) 已推送至 PR #{editPr.Number}: {editPr.HtmlUrl}");
+                SetStatus($"PR #{editPr.Number} 已更新 ({commitHash})", StatusKind.Success);
+
+                SyncExistingRepoConfigsIfNeeded(force: true);
+                await RefreshGitStatusAsync(silent: true);
+
+                // If still in edit mode (e.g. switchBack is unchecked), refresh default commit message for next commit
+                if (activeEditingPr is not null)
+                {
+                    var curMap = MapNameBox?.Text?.Trim();
+                    PrCommitMsgBox.Text = !string.IsNullOrWhiteSpace(curMap)
+                        ? $"update {curMap} {DateTime.Now:yyyy-MM-dd HH:mm}"
+                        : $"update pr #{editPr.Number} {DateTime.Now:yyyy-MM-dd HH:mm}";
+                }
+
+                await RefreshMyPrsAsync(silent: true, force: true);
+            }
+            catch (Exception ex)
+            {
+                AppendLog($"× 更新 PR #{editPr.Number} 失败: {ex.Message}");
+                SetStatus("更新 PR 失败", StatusKind.Error);
+                ThemedDialog.Show(this, ex.Message, $"更新 PR #{editPr.Number} 失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                MainProgress.IsIndeterminate = false;
+                SetBusy(false);
+            }
+
+            return;
+        }
+
+        // ---------------- Mode B: Create a brand-new PR ----------------
         if (!TryParseOwnerRepo(GhHeadRepoBox.Text, out var headOwner, out var headRepo))
         {
             ThemedDialog.Show(this, "「推送到 (Fork)」格式不正确，应为 owner/repo（例如 1024TzKi/cs2）。", "仓库格式错误", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -6452,13 +7280,7 @@ public partial class MainWindow : Window
 
         var baseBranch = string.IsNullOrWhiteSpace(GhBaseBranchBox.Text) ? "master" : GhBaseBranchBox.Text.Trim();
         var targetBranch = PrBranchBox.Text.Trim();
-        var commitMsg = PrCommitMsgBox.Text.Trim();
-        var prTitleAction = PrTitleActionBox.Text.Trim();
-        var prTitleMap = PrTitleMapBox.Text.Trim();
-        var prTitle = ComposePrTitle(prTitleAction, prTitleMap);
-        var prBody = PrBodyBox.Text;
 
-        var selectedFiles = gitChanges.Where(f => f.IsSelected).Select(f => f.RelativePath).ToList();
         if (selectedFiles.Count == 0)
         {
             ThemedDialog.Show(this, "没有勾选任何待提交的变更文件。请先写入配置并点击「刷新状态」。", "无变更文件", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -6478,16 +7300,10 @@ public partial class MainWindow : Window
         settings.GitHub.BaseRepo = baseRepo;
         settings.GitHub.BaseBranch = baseBranch;
         settings.GitHub.AutoCreateBranch = ChkAutoCreateBranch.IsChecked == true;
-        settings.GitHub.SwitchBackAfterPush = ChkSwitchBackBranch.IsChecked == true;
+        settings.GitHub.SwitchBackAfterPush = switchBack;
         settings.Save();
 
         var autoBranch = ChkAutoCreateBranch.IsChecked == true;
-        var switchBack = ChkSwitchBackBranch.IsChecked == true;
-        var token = activeGitHubToken!;
-        var gitRoot = currentGitRepo.GitRoot;
-        var origBranch = currentGitRepo.CurrentBranch;
-        var ghUser = settings.GitHub.Username;
-        var ghEmail = settings.GitHub.Email;
 
         SetBusy(true, "正在提交并推送 PR...");
         MainProgress.IsIndeterminate = true;
@@ -6539,6 +7355,7 @@ public partial class MainWindow : Window
 
             SyncExistingRepoConfigsIfNeeded(force: true);
             await RefreshGitStatusAsync(silent: true);
+            await RefreshMyPrsAsync(silent: true, force: true);
         }
         catch (Exception ex)
         {
