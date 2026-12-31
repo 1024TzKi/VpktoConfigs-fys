@@ -30,15 +30,15 @@ internal static class RepoWriter
 
     public static bool IsExistingMap(string repo, string map)
     {
-        if (!IsValid(repo) || string.IsNullOrWhiteSpace(map))
+        if (!IsValid(repo) || !PathSafety.TryValidateMapName(map, out var safeMap))
         {
             return false;
         }
 
-        return File.Exists(Path.Combine(repo, "csgo", "cfg", "map-configs", map + ".cfg"))
-               || File.Exists(Path.Combine(repo, "sharp", "configs", "rewards", map + ".jsonc"))
-               || File.Exists(Path.Combine(repo, "sharp", "configs", "translations", map + ".jsonc"))
-               || HasJsonKey(Path.Combine(repo, "sharp", "configs", "maps.json"), map);
+        return File.Exists(PathSafety.EnsureInsideRoot(repo, Path.Combine(repo, "csgo", "cfg", "map-configs", safeMap + ".cfg"), safeMap))
+               || File.Exists(PathSafety.EnsureInsideRoot(repo, Path.Combine(repo, "sharp", "configs", "rewards", safeMap + ".jsonc"), safeMap))
+               || File.Exists(PathSafety.EnsureInsideRoot(repo, Path.Combine(repo, "sharp", "configs", "translations", safeMap + ".jsonc"), safeMap))
+               || HasJsonKey(Path.Combine(repo, "sharp", "configs", "maps.json"), safeMap);
     }
 
     public static List<TargetFilePreview> Preview(string repo, string map, long[] authors, WriteSelection? selection = null)
@@ -46,10 +46,12 @@ internal static class RepoWriter
         selection ??= new WriteSelection();
         var list = new List<TargetFilePreview>();
 
-        if (!IsValid(repo) || string.IsNullOrWhiteSpace(map))
+        if (!IsValid(repo) || !PathSafety.TryValidateMapName(map, out var safeMap))
         {
             return list;
         }
+
+        map = safeMap;
 
         var existingMap = IsExistingMap(repo, map);
 
@@ -176,15 +178,16 @@ internal static class RepoWriter
         selection ??= new WriteSelection();
         mapsDefaults ??= new MapsEntryDefaults();
         rewardDefaults ??= new RewardDefaults();
+        map = PathSafety.ValidateMapName(map);
 
         var isExistingMapBeforeWrite = IsExistingMap(repo, map);
 
-        var cfgPath = Path.Combine(repo, "csgo", "cfg", "map-configs", map + ".cfg");
-        var rewardPath = Path.Combine(repo, "sharp", "configs", "rewards", map + ".jsonc");
-        var translationPath = Path.Combine(repo, "sharp", "configs", "translations", map + ".jsonc");
-        var bossPath = Path.Combine(repo, "sharp", "configs", "bosses", map + ".jsonc");
-        var mapsPath = Path.Combine(repo, "sharp", "configs", "maps.json");
-        var mappersPath = Path.Combine(repo, "sharp", "configs", "mappers.json");
+        var cfgPath = PathSafety.EnsureInsideRoot(repo, Path.Combine(repo, "csgo", "cfg", "map-configs", map + ".cfg"), map + ".cfg");
+        var rewardPath = PathSafety.EnsureInsideRoot(repo, Path.Combine(repo, "sharp", "configs", "rewards", map + ".jsonc"), map + ".jsonc");
+        var translationPath = PathSafety.EnsureInsideRoot(repo, Path.Combine(repo, "sharp", "configs", "translations", map + ".jsonc"), map + ".jsonc");
+        var bossPath = PathSafety.EnsureInsideRoot(repo, Path.Combine(repo, "sharp", "configs", "bosses", map + ".jsonc"), map + ".jsonc");
+        var mapsPath = PathSafety.EnsureInsideRoot(repo, Path.Combine(repo, "sharp", "configs", "maps.json"), "maps.json");
+        var mappersPath = PathSafety.EnsureInsideRoot(repo, Path.Combine(repo, "sharp", "configs", "mappers.json"), "mappers.json");
 
         if (selection.WriteCfg)
         {
@@ -249,10 +252,11 @@ internal static class RepoWriter
 
     private static void WriteFileInPlace(string repo, string path, string content, Action<string>? log)
     {
-        var relative = Path.GetRelativePath(repo, path);
-        var existed = File.Exists(path);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, Normalize(content), new UTF8Encoding(false));
+        var safePath = PathSafety.EnsureInsideRoot(repo, path, path);
+        var relative = Path.GetRelativePath(repo, safePath);
+        var existed = File.Exists(safePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(safePath)!);
+        File.WriteAllText(safePath, Normalize(content), new UTF8Encoding(false));
         log?.Invoke(existed ? $"  √ 更新 {relative}" : $"  √ 新增 {relative}");
     }
 
@@ -751,10 +755,11 @@ internal static class RepoWriter
 
     public static string BuildMapsEntry(string map, MapsEntryDefaults defaults)
     {
+        var encodedMap = JsonSerializer.Serialize(map, JsonOptions);
         var times = string.Join(", ", defaults.ParseCertainTimes().Select(x => x.ToString(CultureInfo.InvariantCulture)));
         return string.Join('\n', new[]
         {
-            $"  \"{map}\": {{",
+            $"  {encodedMap}: {{",
             $"    \"admin\": {(defaults.Admin ? "true" : "false")},",
             $"    \"certainTimes\": [{times}],",
             $"    \"cooldown\": {defaults.Cooldown.ToString(CultureInfo.InvariantCulture)},",
@@ -849,8 +854,11 @@ internal static class RepoWriter
 
     public static string GetEntWatchDesktopPath(string? map)
     {
-        var fileName = string.IsNullOrWhiteSpace(map) ? "entwatch.jsonc" : map.Trim().ToLowerInvariant() + ".jsonc";
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), fileName);
+        var stem = string.IsNullOrWhiteSpace(map)
+            ? "entwatch"
+            : PathSafety.SanitizeSingleSegment(map.Trim().ToLowerInvariant(), "entwatch");
+        var desktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+        return PathSafety.EnsureInsideRoot(desktop, Path.Combine(desktop, stem + ".jsonc"), stem + ".jsonc");
     }
 
     public static string WriteEntWatchToDesktop(string? map, IReadOnlyList<EntWatchItemRow> items, string? existingHeader = null, Action<string>? log = null)

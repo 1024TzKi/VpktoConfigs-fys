@@ -8,6 +8,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace VpkToConfigs.Core;
@@ -1005,14 +1006,44 @@ internal sealed class AppSettings
     public string TargetLanguage { get; set; } = "zh-CN";
     public int DelayMs { get; set; } = 250;
     public string? BaiduAppId { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? BaiduSecret { get; set; }
+    public string? BaiduSecretEncrypted { get; set; }
     public string? TencentSecretId { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? TencentSecretKey { get; set; }
+    public string? TencentSecretKeyEncrypted { get; set; }
     public string TencentRegion { get; set; } = "ap-guangzhou";
     public string OpenAiEndpoint { get; set; } = "https://api.deepseek.com/v1";
     public string OpenAiModel { get; set; } = "deepseek-chat";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? OpenAiKey { get; set; }
+    public string? OpenAiKeyEncrypted { get; set; }
     public string? MyMemoryEmail { get; set; }
+
+    public string? GetEffectiveRepo()
+        => !string.IsNullOrWhiteSpace(Repo) ? Repo : Environment.GetEnvironmentVariable("VPKTRANSLATE_REPO");
+
+    public string? GetEffectiveBaiduAppId()
+        => !string.IsNullOrWhiteSpace(BaiduAppId) ? BaiduAppId : Environment.GetEnvironmentVariable("BAIDU_APPID");
+
+    public string? GetEffectiveBaiduSecret()
+        => SecretStore.Unprotect(BaiduSecretEncrypted)
+           ?? (!string.IsNullOrWhiteSpace(BaiduSecret) ? BaiduSecret : null)
+           ?? Environment.GetEnvironmentVariable("BAIDU_SECRET");
+
+    public string? GetEffectiveTencentSecretId()
+        => !string.IsNullOrWhiteSpace(TencentSecretId) ? TencentSecretId : Environment.GetEnvironmentVariable("TENCENT_SECRET_ID");
+
+    public string? GetEffectiveTencentSecretKey()
+        => SecretStore.Unprotect(TencentSecretKeyEncrypted)
+           ?? (!string.IsNullOrWhiteSpace(TencentSecretKey) ? TencentSecretKey : null)
+           ?? Environment.GetEnvironmentVariable("TENCENT_SECRET_KEY");
+
+    public string? GetEffectiveOpenAiKey()
+        => SecretStore.Unprotect(OpenAiKeyEncrypted)
+           ?? (!string.IsNullOrWhiteSpace(OpenAiKey) ? OpenAiKey : null)
+           ?? Environment.GetEnvironmentVariable("VPKTRANSLATE_KEY");
     public bool CreateBackup { get; set; }
     public bool AutoNormalizePunctuation { get; set; } = true;
     public bool AutoUnpackEntitiesToDesktop { get; set; } = true;
@@ -1089,14 +1120,68 @@ internal sealed class AppSettings
             settings = new AppSettings { MapsDefaultsVersion = 2 };
         }
 
-        // Fill empty credentials from environment variables if available
-        settings.Repo ??= Environment.GetEnvironmentVariable("VPKTRANSLATE_REPO");
-        settings.BaiduAppId ??= Environment.GetEnvironmentVariable("BAIDU_APPID");
-        settings.BaiduSecret ??= Environment.GetEnvironmentVariable("BAIDU_SECRET");
-        settings.TencentSecretId ??= Environment.GetEnvironmentVariable("TENCENT_SECRET_ID");
-        settings.TencentSecretKey ??= Environment.GetEnvironmentVariable("TENCENT_SECRET_KEY");
-        settings.OpenAiKey ??= Environment.GetEnvironmentVariable("VPKTRANSLATE_KEY");
+        // Migrate legacy plaintext API secrets in config.json into Windows DPAPI encrypted fields.
+        // Never pull environment variables into persisted settings fields (they are resolved at runtime via GetEffective*()).
+        var migratedSecrets = false;
+        if (!string.IsNullOrWhiteSpace(settings.BaiduSecret))
+        {
+            if (string.IsNullOrWhiteSpace(settings.BaiduSecretEncrypted))
+            {
+                var enc = SecretStore.Protect(settings.BaiduSecret);
+                if (!string.IsNullOrWhiteSpace(enc))
+                {
+                    settings.BaiduSecretEncrypted = enc;
+                    settings.BaiduSecret = null;
+                    migratedSecrets = true;
+                }
+            }
+            else
+            {
+                settings.BaiduSecret = null;
+                migratedSecrets = true;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(settings.TencentSecretKey))
+        {
+            if (string.IsNullOrWhiteSpace(settings.TencentSecretKeyEncrypted))
+            {
+                var enc = SecretStore.Protect(settings.TencentSecretKey);
+                if (!string.IsNullOrWhiteSpace(enc))
+                {
+                    settings.TencentSecretKeyEncrypted = enc;
+                    settings.TencentSecretKey = null;
+                    migratedSecrets = true;
+                }
+            }
+            else
+            {
+                settings.TencentSecretKey = null;
+                migratedSecrets = true;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(settings.OpenAiKey))
+        {
+            if (string.IsNullOrWhiteSpace(settings.OpenAiKeyEncrypted))
+            {
+                var enc = SecretStore.Protect(settings.OpenAiKey);
+                if (!string.IsNullOrWhiteSpace(enc))
+                {
+                    settings.OpenAiKeyEncrypted = enc;
+                    settings.OpenAiKey = null;
+                    migratedSecrets = true;
+                }
+            }
+            else
+            {
+                settings.OpenAiKey = null;
+                migratedSecrets = true;
+            }
+        }
+
         settings.MapsDefaults ??= new MapsEntryDefaults();
+        var needsSave = migratedSecrets;
         if (settings.MapsDefaultsVersion < 2)
         {
             if (settings.MapsDefaults.RequiredOnline == -1)
@@ -1105,10 +1190,7 @@ internal sealed class AppSettings
             }
 
             settings.MapsDefaultsVersion = 2;
-            if (loadedFromFile)
-            {
-                settings.Save();
-            }
+            needsSave = true;
         }
 
         settings.RewardsDefaults ??= new RewardDefaults();
@@ -1116,6 +1198,11 @@ internal sealed class AppSettings
         settings.Theme ??= new ThemeSettings();
         settings.GitHub ??= new GitHubSettings();
         settings.Proxy ??= new ProxySettings();
+
+        if (loadedFromFile && needsSave)
+        {
+            settings.Save();
+        }
 
         if (string.IsNullOrWhiteSpace(settings.Theme.Mode))
         {
@@ -1154,8 +1241,13 @@ internal sealed class AppSettings
     {
         try
         {
-            Directory.CreateDirectory(DataDir);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            // Ensure legacy plaintext secret properties are never written when encrypted counterparts exist
+            if (!string.IsNullOrWhiteSpace(BaiduSecretEncrypted)) BaiduSecret = null;
+            if (!string.IsNullOrWhiteSpace(TencentSecretKeyEncrypted)) TencentSecretKey = null;
+            if (!string.IsNullOrWhiteSpace(OpenAiKeyEncrypted)) OpenAiKey = null;
+
+            var json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
+            PathSafety.WriteAllTextAtomic(FilePath, json);
         }
         catch
         {
@@ -1169,17 +1261,17 @@ internal sealed class AppSettings
             Input = input,
             Output = output,
             Provider = Provider,
-            Key = OpenAiKey,
+            Key = GetEffectiveOpenAiKey(),
             Endpoint = OpenAiEndpoint,
             Model = OpenAiModel,
             TargetLanguage = TargetLanguage,
             Email = MyMemoryEmail,
-            AppId = BaiduAppId,
-            Secret = BaiduSecret,
-            SecretId = TencentSecretId,
-            SecretKey = TencentSecretKey,
+            AppId = GetEffectiveBaiduAppId(),
+            Secret = GetEffectiveBaiduSecret(),
+            SecretId = GetEffectiveTencentSecretId(),
+            SecretKey = GetEffectiveTencentSecretKey(),
             Region = TencentRegion,
-            Repo = writeToRepo ? Repo : null,
+            Repo = writeToRepo ? GetEffectiveRepo() : null,
             MapName = mapName,
             Author = author,
             DelayMs = Math.Max(0, DelayMs),

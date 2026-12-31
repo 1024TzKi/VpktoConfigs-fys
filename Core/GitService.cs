@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -145,7 +147,17 @@ internal static class GitService
             }
 
             var output = await p.StandardOutput.ReadToEndAsync(ct);
-            await p.WaitForExitAsync(ct);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
+            try
+            {
+                await p.WaitForExitAsync(timeoutCts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                TryKillProcessTree(p);
+                return false;
+            }
             return output.Contains("--proxy", StringComparison.OrdinalIgnoreCase);
         }
         catch
@@ -246,7 +258,15 @@ internal static class GitService
         }, ct);
 
         var errTask = process.StandardError.ReadToEndAsync(ct);
-        await Task.WhenAll(outTask, process.WaitForExitAsync(ct));
+        try
+        {
+            await Task.WhenAll(outTask, process.WaitForExitAsync(ct));
+        }
+        catch (OperationCanceledException)
+        {
+            TryKillProcessTree(process);
+            throw;
+        }
         var err = (await errTask).Trim();
         if (err.Length > 0)
         {
@@ -272,8 +292,13 @@ internal static class GitService
 
         string? downloadUrl = null;
         string? assetName = null;
+        string? expectedSha256 = null;
         using (var doc = System.Text.Json.JsonDocument.Parse(json))
         {
+            var releaseBody = doc.RootElement.TryGetProperty("body", out var bodyEl) && bodyEl.ValueKind == JsonValueKind.String
+                ? bodyEl.GetString() ?? string.Empty
+                : string.Empty;
+
             foreach (var asset in doc.RootElement.GetProperty("assets").EnumerateArray())
             {
                 var name = asset.GetProperty("name").GetString() ?? string.Empty;
@@ -282,6 +307,25 @@ internal static class GitService
                 {
                     assetName = name;
                     downloadUrl = asset.GetProperty("browser_download_url").GetString();
+
+                    if (asset.TryGetProperty("digest", out var digestEl) && digestEl.ValueKind == JsonValueKind.String)
+                    {
+                        var digest = digestEl.GetString()?.Trim() ?? string.Empty;
+                        if (digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var hex = digest["sha256:".Length..].Trim();
+                            if (hex.Length == 64 && hex.All(Uri.IsHexDigit))
+                            {
+                                expectedSha256 = hex.ToLowerInvariant();
+                            }
+                        }
+                    }
+
+                    if (expectedSha256 is null && !string.IsNullOrWhiteSpace(releaseBody))
+                    {
+                        expectedSha256 = ExtractSha256FromReleaseBody(releaseBody, name);
+                    }
+
                     break;
                 }
             }
@@ -292,40 +336,119 @@ internal static class GitService
             throw new InvalidOperationException("未在 GitHub Releases 中找到 Git 64 位安装包。");
         }
 
-        var targetPath = Path.Combine(Path.GetTempPath(), assetName);
+        var safeAssetName = Path.GetFileName(assetName);
+        if (!string.Equals(safeAssetName, assetName, StringComparison.Ordinal)
+            || !PathSafety.TryValidateMapName(safeAssetName, out _))
+        {
+            throw new InvalidOperationException($"安装包文件名校验失败：{assetName}");
+        }
+
+        if (!PathSafety.IsSafeHttpsUrl(downloadUrl, "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"))
+        {
+            throw new InvalidOperationException($"拒绝从非 GitHub 官方 HTTPS 域名下载安装包：{downloadUrl}");
+        }
+
+        if (string.IsNullOrWhiteSpace(expectedSha256))
+        {
+            throw new InvalidOperationException("无法从 GitHub Release 获取安装包官方 SHA256 校验值，已取消自动下载以确保安全。");
+        }
+
+        var tempDir = Path.GetTempPath();
+        var targetPath = PathSafety.EnsureInsideRoot(tempDir, Path.Combine(tempDir, safeAssetName), safeAssetName);
+        var partPath = PathSafety.EnsureInsideRoot(tempDir, targetPath + $".{Environment.ProcessId}.part", safeAssetName + ".part");
+
         using var dlClient = new System.Net.Http.HttpClient(NetworkHelper.CreateHandler(NetworkHelper.CurrentProxy), disposeHandler: true)
         {
             Timeout = TimeSpan.FromMinutes(10),
         };
-        dlClient.DefaultRequestHeaders.UserAgent.Add(new System.Net.Http.Headers.ProductInfoHeaderValue("VpkToConfigs", "2.0"));
+        dlClient.DefaultRequestHeaders.UserAgent.Add(new System.Net.Http.Headers.ProductInfoHeaderValue("VpkToConfigs", NetworkHelper.AppVersion));
 
         using var dlResp = await dlClient.GetAsync(downloadUrl, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, ct);
         dlResp.EnsureSuccessStatusCode();
 
-        var totalBytes = dlResp.Content.Headers.ContentLength ?? -1;
-        await using var src = await dlResp.Content.ReadAsStreamAsync(ct);
-        await using var dst = File.Create(targetPath);
-
-        var buffer = new byte[65536];
-        long readTotal = 0;
-        var lastPct = -1;
-        int read;
-        while ((read = await src.ReadAsync(buffer, ct)) > 0)
+        if (dlResp.RequestMessage?.RequestUri is { } finalUri
+            && !PathSafety.IsSafeHttpsUrl(finalUri.ToString(), "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"))
         {
-            await dst.WriteAsync(buffer.AsMemory(0, read), ct);
-            readTotal += read;
-            if (totalBytes > 0)
+            throw new InvalidOperationException($"安装包下载重定向到了非官方域名：{finalUri.Host}");
+        }
+
+        var totalBytes = dlResp.Content.Headers.ContentLength ?? -1;
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+
+        try
+        {
+            await using (var src = await dlResp.Content.ReadAsStreamAsync(ct))
+            await using (var dst = File.Create(partPath))
             {
-                var pct = (int)Math.Clamp(readTotal * 100 / totalBytes, 0, 100);
-                if (pct != lastPct)
+                var buffer = new byte[65536];
+                long readTotal = 0;
+                var lastPct = -1;
+                int read;
+                while ((read = await src.ReadAsync(buffer, ct)) > 0)
                 {
-                    lastPct = pct;
-                    onProgress?.Invoke(pct);
+                    hasher.AppendData(buffer, 0, read);
+                    await dst.WriteAsync(buffer.AsMemory(0, read), ct);
+                    readTotal += read;
+                    if (totalBytes > 0)
+                    {
+                        var pct = (int)Math.Clamp(readTotal * 100 / totalBytes, 0, 100);
+                        if (pct != lastPct)
+                        {
+                            lastPct = pct;
+                            onProgress?.Invoke(pct);
+                        }
+                    }
                 }
+            }
+
+            var actualSha256 = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
+            if (!CryptographicOperations.FixedTimeEquals(
+                    Encoding.ASCII.GetBytes(actualSha256),
+                    Encoding.ASCII.GetBytes(expectedSha256)))
+            {
+                throw new InvalidOperationException($"Git 安装包 SHA256 校验不匹配（预期 {expectedSha256[..12]}...，实际 {actualSha256[..12]}...），已删除文件。");
+            }
+
+            File.Move(partPath, targetPath, overwrite: true);
+            return targetPath;
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(partPath))
+                {
+                    File.Delete(partPath);
+                }
+            }
+            catch
+            {
+                // best effort
+            }
+
+            throw;
+        }
+    }
+
+    internal static string? ExtractSha256FromReleaseBody(string releaseBody, string assetName)
+    {
+        if (string.IsNullOrWhiteSpace(releaseBody) || string.IsNullOrWhiteSpace(assetName))
+        {
+            return null;
+        }
+
+        var escaped = Regex.Escape(assetName);
+        var pattern = new Regex(escaped + @"[^\r\n]*?([0-9a-fA-F]{64})", RegexOptions.IgnoreCase);
+        foreach (var line in releaseBody.Replace("\r\n", "\n").Split('\n'))
+        {
+            var m = pattern.Match(line);
+            if (m.Success)
+            {
+                return m.Groups[1].Value.ToLowerInvariant();
             }
         }
 
-        return targetPath;
+        return null;
     }
 
     public static (string? Owner, string? Repo) ParseGitHubRemote(string? url)
@@ -449,7 +572,10 @@ internal static class GitService
     {
         if (file.StatusCode == "??")
         {
-            var full = Path.Combine(gitRoot, file.RelativePath.Replace('/', Path.DirectorySeparatorChar));
+            var full = PathSafety.EnsureInsideRoot(
+                gitRoot,
+                Path.Combine(gitRoot, file.RelativePath.Replace('/', Path.DirectorySeparatorChar)),
+                file.RelativePath);
             if (!File.Exists(full))
             {
                 return "(文件不存在)";
@@ -504,20 +630,19 @@ internal static class GitService
             StandardErrorEncoding = Encoding.UTF8,
         };
         psi.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        ApplyAuthEnv(psi, token);
 
         var args = new List<string>();
         AppendProxyArgs(args);
-
         if (!string.IsNullOrWhiteSpace(token))
         {
             args.Add("-c");
             args.Add("credential.helper=");
-            args.Add("-c");
-            args.Add($"http.extraheader={BuildAuthHeader(token)}");
         }
 
         args.Add("clone");
         args.Add("--progress");
+        args.Add("--");
         args.Add(forkCloneUrl);
         args.Add(destinationDir);
 
@@ -536,13 +661,17 @@ internal static class GitService
             throw new InvalidOperationException($"无法启动 git：{ex.Message}");
         }
 
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        linkedCts.CancelAfter(TimeSpan.FromMinutes(10));
+        var runToken = linkedCts.Token;
+
         var errSb = new StringBuilder();
         var errTask = Task.Run(async () =>
         {
             var buf = new char[512];
             var lineBuf = new StringBuilder();
             int n;
-            while ((n = await process.StandardError.ReadAsync(buf, 0, buf.Length)) > 0)
+            while ((n = await process.StandardError.ReadAsync(buf.AsMemory(), runToken)) > 0)
             {
                 for (var i = 0; i < n; i++)
                 {
@@ -570,10 +699,23 @@ internal static class GitService
                 errSb.AppendLine(line);
                 onProgressLine?.Invoke(Sanitize(line, token));
             }
-        }, ct);
+        }, runToken);
 
-        var outTask = process.StandardOutput.ReadToEndAsync(ct);
-        await Task.WhenAll(errTask, outTask, process.WaitForExitAsync(ct));
+        var outTask = process.StandardOutput.ReadToEndAsync(runToken);
+        try
+        {
+            await Task.WhenAll(errTask, outTask, process.WaitForExitAsync(runToken));
+        }
+        catch (OperationCanceledException)
+        {
+            TryKillProcessTree(process);
+            if (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+
+            throw new InvalidOperationException("git clone 执行超时（超过 10 分钟），请检查网络连接或代理配置。");
+        }
 
         if (process.ExitCode != 0)
         {
@@ -605,19 +747,10 @@ internal static class GitService
     {
         var args = new List<string>();
         AppendProxyArgs(args);
-
-        if (!string.IsNullOrWhiteSpace(token))
-        {
-            args.Add("-c");
-            args.Add("credential.helper=");
-            args.Add("-c");
-            args.Add($"http.extraheader={BuildAuthHeader(token)}");
-        }
-
         args.Add("fetch");
         args.Add(remote);
 
-        var (code, stdout, stderr) = await RunGitAsync(gitRoot, args, ct);
+        var (code, stdout, stderr) = await RunGitAsync(gitRoot, args, ct, authToken: token, timeout: TimeSpan.FromSeconds(120));
         if (code != 0)
         {
             throw new InvalidOperationException($"git fetch {remote} 失败: {Sanitize(stderr, token)}");
@@ -647,16 +780,8 @@ internal static class GitService
         var remoteRef = $"{remote}/{target}";
         var fetchArgs = new List<string>();
         AppendProxyArgs(fetchArgs);
-        if (!string.IsNullOrWhiteSpace(token))
-        {
-            fetchArgs.Add("-c");
-            fetchArgs.Add("credential.helper=");
-            fetchArgs.Add("-c");
-            fetchArgs.Add($"http.extraheader={BuildAuthHeader(token)}");
-        }
-
         fetchArgs.AddRange(["fetch", remote, target]);
-        var (fetchCode, _, fetchErr) = await RunGitAsync(gitRoot, fetchArgs, ct);
+        var (fetchCode, _, fetchErr) = await RunGitAsync(gitRoot, fetchArgs, ct, authToken: token, timeout: TimeSpan.FromSeconds(120));
         if (fetchCode != 0)
         {
             var errText = Sanitize(fetchErr, token);
@@ -958,16 +1083,9 @@ internal static class GitService
 
         var fetchArgs = new List<string>();
         AppendProxyArgs(fetchArgs);
-        if (!string.IsNullOrWhiteSpace(token))
-        {
-            fetchArgs.Add("-c");
-            fetchArgs.Add("credential.helper=");
-            fetchArgs.Add("-c");
-            fetchArgs.Add($"http.extraheader={BuildAuthHeader(token)}");
-        }
-
         fetchArgs.AddRange(["fetch", fetchUrl, $"refs/heads/{headBranch}"]);
-        var (fCode, _, fErr) = await RunGitAsync(gitRoot, fetchArgs, ct);
+        var authToken = string.IsNullOrWhiteSpace(remoteUrlOverride) ? token : null;
+        var (fCode, _, fErr) = await RunGitAsync(gitRoot, fetchArgs, ct, authToken: authToken, timeout: TimeSpan.FromSeconds(120));
         if (fCode != 0)
         {
             throw new InvalidOperationException($"拉取 PR 分支 {headBranch} 失败: {Sanitize(fErr, token)}");
@@ -1164,16 +1282,8 @@ internal static class GitService
                 log?.Invoke($"同步上游基线 upstream/{target} ...");
                 var fetchArgs = new List<string>();
                 AppendProxyArgs(fetchArgs);
-                if (!string.IsNullOrWhiteSpace(token))
-                {
-                    fetchArgs.Add("-c");
-                    fetchArgs.Add("credential.helper=");
-                    fetchArgs.Add("-c");
-                    fetchArgs.Add($"http.extraheader={BuildAuthHeader(token)}");
-                }
-
                 fetchArgs.AddRange(["fetch", "upstream", target]);
-                var (fCode, _, fErr) = await RunGitAsync(gitRoot, fetchArgs, ct);
+                var (fCode, _, fErr) = await RunGitAsync(gitRoot, fetchArgs, ct, authToken: token, timeout: TimeSpan.FromSeconds(120));
                 if (fCode != 0)
                 {
                     log?.Invoke($"! 拉取 upstream/{target} 未成功（将使用本地已有基线）: {Sanitize(fErr, token)}");
@@ -1757,7 +1867,10 @@ internal static class GitService
             return (false, [], collidingKeys);
         }
 
-        var fullPath = Path.Combine(gitRoot, gitPath.Replace('/', Path.DirectorySeparatorChar));
+        var fullPath = PathSafety.EnsureInsideRoot(
+            gitRoot,
+            Path.Combine(gitRoot, gitPath.Replace('/', Path.DirectorySeparatorChar)),
+            gitPath);
         File.WriteAllText(fullPath, mergedText, new UTF8Encoding(false));
 
         var (addCode, _, _) = await RunGitAsync(gitRoot, ["add", "--", gitPath], ct);
@@ -2091,17 +2204,10 @@ internal static class GitService
 
         var pushArgs = new List<string>();
         AppendProxyArgs(pushArgs);
-        if (!string.IsNullOrWhiteSpace(token) && string.IsNullOrWhiteSpace(remoteUrlOverride))
-        {
-            pushArgs.AddRange([
-                "-c", "credential.helper=",
-                "-c", $"http.extraheader={BuildAuthHeader(token)}",
-            ]);
-        }
-
         pushArgs.AddRange(["push", "-u", pushUrl, $"HEAD:refs/heads/{effectiveBranch}"]);
 
-        var (pushCode, _, pushErr) = await RunGitAsync(gitRoot, pushArgs, ct);
+        var authToken = string.IsNullOrWhiteSpace(remoteUrlOverride) ? token : null;
+        var (pushCode, _, pushErr) = await RunGitAsync(gitRoot, pushArgs, ct, authToken: authToken, timeout: TimeSpan.FromSeconds(120));
         if (pushCode != 0)
         {
             throw new InvalidOperationException($"git push 失败: {Sanitize(pushErr, token)}");
@@ -2128,6 +2234,35 @@ internal static class GitService
         }
     }
 
+    private static void ApplyAuthEnv(ProcessStartInfo psi, string? token)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return;
+        }
+
+        var count = 0;
+        if (psi.Environment.TryGetValue("GIT_CONFIG_COUNT", out var existing)
+            && int.TryParse(existing, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+            && parsed > 0)
+        {
+            count = parsed;
+        }
+
+        void AddConfig(string key, string value)
+        {
+            psi.Environment[$"GIT_CONFIG_KEY_{count}"] = key;
+            psi.Environment[$"GIT_CONFIG_VALUE_{count}"] = value;
+            count++;
+        }
+
+        // Pass credentials via GIT_CONFIG_* environment variables (Git 2.31+) instead of CLI arguments
+        // so the token never appears in process command-line listings, and scope it strictly to github.com.
+        // Note: credential.helper= is passed via -c (contains no secret) because Windows deletes empty env vars.
+        AddConfig("http.https://github.com/.extraheader", BuildAuthHeader(token));
+        psi.Environment["GIT_CONFIG_COUNT"] = count.ToString(CultureInfo.InvariantCulture);
+    }
+
     private static string BuildAuthHeader(string token)
     {
         var basic = Convert.ToBase64String(Encoding.ASCII.GetBytes($"x-access-token:{token}"));
@@ -2149,13 +2284,33 @@ internal static class GitService
             cleaned = cleaned.Replace(basic, "***", StringComparison.Ordinal);
         }
 
+        cleaned = Regex.Replace(cleaned, @"(?i)(authorization\s*[:=]\s*(?:bearer|basic)\s+)[^\s\r\n""']+", "$1***");
+        cleaned = Regex.Replace(cleaned, @"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b", "***");
+        cleaned = Regex.Replace(cleaned, @"(?i)((?:https?|socks5h?)://)([^:/@\s]+):([^/@\s]+)@", "$1***:***@");
         return cleaned;
+    }
+
+    private static void TryKillProcessTree(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+        catch
+        {
+            // best effort
+        }
     }
 
     private static async Task<(int ExitCode, string StdOut, string StdErr)> RunGitAsync(
         string? workingDir,
         IReadOnlyList<string> args,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? authToken = null,
+        TimeSpan? timeout = null)
     {
         var psi = new ProcessStartInfo
         {
@@ -2174,6 +2329,13 @@ internal static class GitService
         }
 
         psi.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        ApplyAuthEnv(psi, authToken);
+
+        if (!string.IsNullOrWhiteSpace(authToken))
+        {
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add("credential.helper=");
+        }
 
         foreach (var arg in args)
         {
@@ -2190,10 +2352,27 @@ internal static class GitService
             return (-1, string.Empty, e.Message);
         }
 
-        var outTask = process.StandardOutput.ReadToEndAsync(ct);
-        var errTask = process.StandardError.ReadToEndAsync(ct);
-        await process.WaitForExitAsync(ct);
+        var effectiveTimeout = timeout ?? TimeSpan.FromSeconds(60);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        linkedCts.CancelAfter(effectiveTimeout);
+        var runToken = linkedCts.Token;
 
-        return (process.ExitCode, await outTask, await errTask);
+        try
+        {
+            var outTask = process.StandardOutput.ReadToEndAsync(runToken);
+            var errTask = process.StandardError.ReadToEndAsync(runToken);
+            await process.WaitForExitAsync(runToken);
+            return (process.ExitCode, await outTask, await errTask);
+        }
+        catch (OperationCanceledException)
+        {
+            TryKillProcessTree(process);
+            if (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+
+            return (-1, string.Empty, $"Git 命令执行超时（超过 {(int)effectiveTimeout.TotalSeconds} 秒），请检查网络连接或代理配置。");
+        }
     }
 }

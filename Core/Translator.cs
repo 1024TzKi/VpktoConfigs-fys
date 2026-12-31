@@ -408,9 +408,12 @@ internal static class Translator
                 foreach (var line in lines)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var single = await TryBatch([line]) ?? [line];
-                    result[line] = single[0];
-                    report(line, single[0]);
+                    var single = await TryBatch([line]);
+                    if (single is not null && single.Length == 1)
+                    {
+                        result[line] = single[0];
+                        report(line, single[0]);
+                    }
 
                     if (options.DelayMs > 0)
                     {
@@ -658,7 +661,7 @@ internal static class Translator
                             + "SignedHeaders=content-type;host, "
                             + $"Signature={signature}";
 
-        var request = new HttpRequestMessage(HttpMethod.Post, "https://" + host)
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://" + host)
         {
             Content = new StringContent(payload, Encoding.UTF8, "application/json"),
         };
@@ -737,7 +740,7 @@ internal static class Translator
             },
         };
 
-        var request = new HttpRequestMessage(HttpMethod.Post, options.Endpoint.TrimEnd('/') + "/chat/completions")
+        using var request = new HttpRequestMessage(HttpMethod.Post, options.Endpoint.TrimEnd('/') + "/chat/completions")
         {
             Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json"),
         };
@@ -944,8 +947,8 @@ internal sealed class Cache
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, JsonSerializer.Serialize(entries, new JsonSerializerOptions { WriteIndented = true }));
+            var json = JsonSerializer.Serialize(entries, new JsonSerializerOptions { WriteIndented = true });
+            PathSafety.WriteAllTextAtomic(path, json);
         }
         catch
         {

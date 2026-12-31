@@ -1,4 +1,4 @@
-# VpkToConfigs v2.3.2
+# VpkToConfigs v2.3.3
 
 **CS2 ZE（FYS 格式）地图文本提取、多引擎翻译、配置可视化编辑与 GitHub PR 一键提交工具（WPF GUI + CLI 双模式）**
 
@@ -18,8 +18,8 @@
   - 选择配置仓库中已有的地图时，自动读取并回填该地图现有的 `.cfg`、`rewards`、`bosses`、`translations`、`maps.json` 及作者 SteamID64。
   - 各配置标签页修改后自动防抖（450ms）直接覆写对应源文件，同时保留手动写入按钮；已有地图且原本无 `bosses` 配置时，仅在「Boss 配置」页显式编辑后才创建文件。
 - **内置 Git / GitHub PR 完整闭环**
-  - 支持 Personal Access Token 登录（通过 Windows DPAPI 本机加密保存，不落盘明文）。
-  - 支持在设置页一键安装 Git（`winget` / 官方 64 位安装包）以及一键 **Fork 并克隆远端仓库**（默认 `https://github.com/fyscs/cs2`，自动配置 `origin` 与 `upstream` 并识别 `2001` 目录）。
+  - 支持 Personal Access Token 登录（与百度/腾讯/OpenAI 翻译密钥均通过 Windows DPAPI 本机加密保存，不落盘明文，Git 认证通过环境变量注入且限定仅作用于 `github.com`）。
+  - 支持在设置页一键安装 Git（`winget` / 官方 64 位安装包，下载后自动校验官方 SHA256）以及一键 **Fork 并克隆远端仓库**（默认 `https://github.com/fyscs/cs2`，自动配置 `origin` 与 `upstream` 并识别 `2001` 目录）。
   - 支持**启动时自动同步上游仓库到最新**（默认开启，安全 fast-forward 更新本地主分支，不覆盖本地未提交修改），并可在「GitHub / PR」页随时手动一键「同步上游」。
   - 提交 PR 时自动同步 `upstream/<目标分支>` 干净基线，**自动剥离旧分支历史提交**并仅提交本次勾选的文件；PR 标题拆分为「操作类型」与「地图名称」两个独立输入框（提交时自动拼接为 `操作类型: 地图名称`），当检测到新增 `map-configs` 配置时自动设为 `新增地图`，其余按修改类别生成（如 `修改地图参数/奖励`），并自动填充仓库 `.github/pull_request_template.md` 模板正文；推送完成后自动切回主分支。
 - **统一网络代理支持**
@@ -120,15 +120,19 @@ VpkToConfigs/
 └── Core/
     ├── Models.cs                # 配置、主题、代理、GitHub 与数据行绑定模型
     ├── MapExtractor.cs          # VPK / 文件夹解包与 SayText 提取（ValveResourceFormat）
+    ├── EntityUnpacker.cs        # 地图全量实体块 (.vents_c) 解包至 VpkEntities JSONC 格式
     ├── BossExtractor.cs         # v3 BossHP 实体图智能提取与现有配置反查体检引擎
     ├── EntWatchExtractor.cs     # EntWatch v28 神器实体图提取、严格 CI 校验与 VPK 交叉审计引擎
-    ├── Translator.cs            # 多后端翻译、断行保护、标点规范化与本地缓存
+    ├── SteamWorkshopService.cs  # Steam Web API 与创意工坊页面作者 SteamID64 自动查询
+    ├── Translator.cs            # 多后端翻译、断行保护、标点规范化与本地原子缓存
     ├── RepoReader.cs            # 现有配置仓库解析与反序列化回填
     ├── RepoWriter.cs            # 六类配置文件生成、合并与差异预览
-    ├── GitService.cs            # Git 检测/安装、代理克隆、干净基线隔离提交与推送
-    ├── GitHubService.cs         # GitHub REST API（用户信息、Fork、PR 创建/更新）
+    ├── PreviewHighlighter.cs    # 各配置标签页点击定位与右侧实时预览高亮叠加层
+    ├── PathSafety.cs            # 路径穿越防护、文件名/URL 白名单校验与原子写盘
+    ├── GitService.cs            # Git 检测/校验安装、代理克隆、环境变量鉴权与干净基线隔离提交
+    ├── GitHubService.cs         # GitHub REST API（用户信息、Fork、PR 查询/创建/更新）
     ├── NetworkHelper.cs         # 统一代理管理（System/None/HTTP/SOCKS5）与测速
-    ├── SecretStore.cs           # Windows DPAPI 本机凭据加密存储
+    ├── SecretStore.cs           # Windows DPAPI 本机凭据加密、内存清零与日志脱敏
     └── ThemeManager.cs          # 深色/浅色/自定义主题引擎与 Win11 标题栏同步
 ```
 

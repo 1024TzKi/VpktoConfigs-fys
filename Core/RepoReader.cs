@@ -56,18 +56,19 @@ internal static class RepoReader
 
     public static ExistingMapConfigs Load(string? repo, string? map)
     {
-        if (!RepoWriter.IsValid(repo) || string.IsNullOrWhiteSpace(map))
+        if (!RepoWriter.IsValid(repo) || !PathSafety.TryValidateMapName(map, out var safeMap))
         {
             return new ExistingMapConfigs();
         }
 
-        var cfgPath = Path.Combine(repo!, "csgo", "cfg", "map-configs", map + ".cfg");
-        var rewardPath = Path.Combine(repo!, "sharp", "configs", "rewards", map + ".jsonc");
-        var translationPath = Path.Combine(repo!, "sharp", "configs", "translations", map + ".jsonc");
-        var bossPath = Path.Combine(repo!, "sharp", "configs", "bosses", map + ".jsonc");
-        var entWatchPath = Path.Combine(repo!, "sharp", "configs", "entWatches", map + ".jsonc");
-        var mapsPath = Path.Combine(repo!, "sharp", "configs", "maps.json");
-        var mappersPath = Path.Combine(repo!, "sharp", "configs", "mappers.json");
+        map = safeMap;
+        var cfgPath = PathSafety.EnsureInsideRoot(repo!, Path.Combine(repo!, "csgo", "cfg", "map-configs", map + ".cfg"), map + ".cfg");
+        var rewardPath = PathSafety.EnsureInsideRoot(repo!, Path.Combine(repo!, "sharp", "configs", "rewards", map + ".jsonc"), map + ".jsonc");
+        var translationPath = PathSafety.EnsureInsideRoot(repo!, Path.Combine(repo!, "sharp", "configs", "translations", map + ".jsonc"), map + ".jsonc");
+        var bossPath = PathSafety.EnsureInsideRoot(repo!, Path.Combine(repo!, "sharp", "configs", "bosses", map + ".jsonc"), map + ".jsonc");
+        var entWatchPath = PathSafety.EnsureInsideRoot(repo!, Path.Combine(repo!, "sharp", "configs", "entWatches", map + ".jsonc"), map + ".jsonc");
+        var mapsPath = PathSafety.EnsureInsideRoot(repo!, Path.Combine(repo!, "sharp", "configs", "maps.json"), "maps.json");
+        var mappersPath = PathSafety.EnsureInsideRoot(repo!, Path.Combine(repo!, "sharp", "configs", "mappers.json"), "mappers.json");
 
         string? cfgText = null;
         var cfgValues = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

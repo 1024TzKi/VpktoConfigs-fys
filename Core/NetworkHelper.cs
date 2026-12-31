@@ -18,11 +18,19 @@ internal sealed class ProxyEndpointResult
 
 internal static class NetworkHelper
 {
+    public static readonly string AppVersion = ResolveAppVersion();
+
     private static readonly object Gate = new();
     private static ProxySettings currentProxy = new();
     private static HttpClient translatorHttp = CreateTranslatorClient(currentProxy);
     private static HttpClient githubHttp = CreateGitHubClient(currentProxy);
     private static HttpClient steamHttp = CreateSteamClient(currentProxy);
+
+    private static string ResolveAppVersion()
+    {
+        var v = typeof(NetworkHelper).Assembly.GetName().Version;
+        return v is null ? "2.3.3" : $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
+    }
 
     public static HttpClient TranslatorHttp
     {
@@ -47,8 +55,14 @@ internal static class NetworkHelper
     public static void ApplyProxy(ProxySettings? proxy)
     {
         var next = proxy?.Clone() ?? new ProxySettings();
+        HttpClient oldTranslator;
+        HttpClient oldGitHub;
+        HttpClient oldSteam;
         lock (Gate)
         {
+            oldTranslator = translatorHttp;
+            oldGitHub = githubHttp;
+            oldSteam = steamHttp;
             currentProxy = next;
             translatorHttp = CreateTranslatorClient(next);
             githubHttp = CreateGitHubClient(next);
@@ -57,6 +71,28 @@ internal static class NetworkHelper
 
         // Reset Bing session so next request uses the updated proxy path cleanly
         BingSession.Invalidate();
+
+        // Defer disposal of replaced HttpClients so in-flight requests finish cleanly without leaking sockets
+        DisposeClientsLater(oldTranslator, oldGitHub, oldSteam);
+    }
+
+    private static void DisposeClientsLater(params HttpClient[] clients)
+    {
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(60)).ConfigureAwait(false);
+            foreach (var c in clients)
+            {
+                try
+                {
+                    c.Dispose();
+                }
+                catch
+                {
+                    // ignore
+                }
+            }
+        });
     }
 
     /// <summary>
@@ -130,7 +166,7 @@ internal static class NetworkHelper
         {
             Timeout = TimeSpan.FromSeconds(30),
         };
-        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("VpkToConfigs", "2.0"));
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("VpkToConfigs", AppVersion));
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         client.DefaultRequestHeaders.Add("X-GitHub-Api-Version", "2022-11-28");
         return client;
@@ -142,7 +178,7 @@ internal static class NetworkHelper
         {
             Timeout = TimeSpan.FromSeconds(15),
         };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) VpkToConfigs/2.2");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"Mozilla/5.0 (Windows NT 10.0; Win64; x64) VpkToConfigs/{AppVersion}");
         client.DefaultRequestHeaders.AcceptLanguage.ParseAdd("zh-CN,zh;q=0.9,en;q=0.8");
         return client;
     }
@@ -155,7 +191,7 @@ internal static class NetworkHelper
         {
             Timeout = TimeSpan.FromSeconds(12),
         };
-        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("VpkToConfigs", "2.0"));
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("VpkToConfigs", AppVersion));
 
         var ghTask = ProbeAsync(client, "GitHub API", "https://api.github.com/zen", ct);
         var bingTask = ProbeAsync(client, "Bing 翻译", "https://cn.bing.com/translator", ct);

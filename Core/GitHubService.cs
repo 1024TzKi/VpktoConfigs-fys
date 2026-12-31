@@ -129,9 +129,12 @@ internal static class GitHubService
         };
     }
 
+    private static string RepoApiPath(string owner, string repo)
+        => $"https://api.github.com/repos/{Uri.EscapeDataString(owner.Trim())}/{Uri.EscapeDataString(repo.Trim())}";
+
     public static async Task<string?> GetDefaultBranchAsync(string token, string owner, string repo, CancellationToken ct = default)
     {
-        using var req = CreateRequest(HttpMethod.Get, $"https://api.github.com/repos/{owner}/{repo}", token);
+        using var req = CreateRequest(HttpMethod.Get, RepoApiPath(owner, repo), token);
         using var resp = await Http.SendAsync(req, ct);
         if (!resp.IsSuccessStatusCode)
         {
@@ -154,7 +157,7 @@ internal static class GitHubService
     {
         log?.Invoke($"请求 GitHub Fork 仓库 {sourceOwner}/{sourceRepo} ...");
 
-        using var req = CreateRequest(HttpMethod.Post, $"https://api.github.com/repos/{sourceOwner}/{sourceRepo}/forks", token);
+        using var req = CreateRequest(HttpMethod.Post, $"{RepoApiPath(sourceOwner, sourceRepo)}/forks", token);
         req.Content = new StringContent("{}", Encoding.UTF8, "application/json");
 
         using var resp = await Http.SendAsync(req, ct);
@@ -170,12 +173,17 @@ internal static class GitHubService
         var forkOwner = root.GetProperty("owner").GetProperty("login").GetString()
                         ?? throw new InvalidOperationException("无法读取 Fork 仓库所有者");
         var forkRepo = root.GetProperty("name").GetString() ?? sourceRepo;
-        var cloneUrl = root.TryGetProperty("clone_url", out var cu) && cu.ValueKind == JsonValueKind.String
-            ? cu.GetString()!
-            : $"https://github.com/{forkOwner}/{forkRepo}.git";
-        var htmlUrl = root.TryGetProperty("html_url", out var hu) && hu.ValueKind == JsonValueKind.String
-            ? hu.GetString()!
-            : $"https://github.com/{forkOwner}/{forkRepo}";
+        var fallbackCloneUrl = $"https://github.com/{Uri.EscapeDataString(forkOwner)}/{Uri.EscapeDataString(forkRepo)}.git";
+        var rawCloneUrl = root.TryGetProperty("clone_url", out var cu) && cu.ValueKind == JsonValueKind.String
+            ? cu.GetString()
+            : null;
+        var cloneUrl = PathSafety.IsSafeHttpsUrl(rawCloneUrl, "github.com") ? rawCloneUrl! : fallbackCloneUrl;
+
+        var fallbackHtmlUrl = $"https://github.com/{Uri.EscapeDataString(forkOwner)}/{Uri.EscapeDataString(forkRepo)}";
+        var rawHtmlUrl = root.TryGetProperty("html_url", out var hu) && hu.ValueKind == JsonValueKind.String
+            ? hu.GetString()
+            : null;
+        var htmlUrl = PathSafety.IsSafeHttpsUrl(rawHtmlUrl, "github.com") ? rawHtmlUrl! : fallbackHtmlUrl;
         var defBranch = root.TryGetProperty("default_branch", out var db) && db.ValueKind == JsonValueKind.String
             ? db.GetString() ?? "master"
             : "master";
@@ -188,7 +196,7 @@ internal static class GitHubService
             ct.ThrowIfCancellationRequested();
             try
             {
-                using var checkReq = CreateRequest(HttpMethod.Get, $"https://api.github.com/repos/{forkOwner}/{forkRepo}/branches?per_page=1", token);
+                using var checkReq = CreateRequest(HttpMethod.Get, $"{RepoApiPath(forkOwner, forkRepo)}/branches?per_page=1", token);
                 using var checkResp = await Http.SendAsync(checkReq, ct);
                 if (checkResp.IsSuccessStatusCode)
                 {
@@ -241,7 +249,7 @@ internal static class GitHubService
             maintainer_can_modify = true,
         });
 
-        using var req = CreateRequest(HttpMethod.Post, $"https://api.github.com/repos/{baseOwner}/{baseRepo}/pulls", token);
+        using var req = CreateRequest(HttpMethod.Post, $"{RepoApiPath(baseOwner, baseRepo)}/pulls", token);
         req.Content = new StringContent(payload, Encoding.UTF8, "application/json");
 
         using var resp = await Http.SendAsync(req, ct);
@@ -284,7 +292,7 @@ internal static class GitHubService
         var byNumber = new Dictionary<int, PullRequestSummary>();
 
         // 1. Fetch open PRs directly from the base repository (fast, full head/base metadata, no search rate limit)
-        var openUrl = $"https://api.github.com/repos/{baseOwner}/{baseRepo}/pulls?state=open&sort=updated&direction=desc&per_page=100";
+        var openUrl = $"{RepoApiPath(baseOwner, baseRepo)}/pulls?state=open&sort=updated&direction=desc&per_page=100";
         using (var req = CreateRequest(HttpMethod.Get, openUrl, token))
         using (var resp = await Http.SendAsync(req, ct))
         {
@@ -317,8 +325,8 @@ internal static class GitHubService
                 // 2. If user asked for closed/merged history, or if >100 open PRs exist on the repo, query Search API
                 if (includeClosed || openCount >= 100)
                 {
-                    var stateFilter = includeClosed ? string.Empty : "+is:open";
-                    var query = $"repo:{baseOwner}/{baseRepo}+is:pr+author:{username}{stateFilter}";
+                    var stateFilter = includeClosed ? string.Empty : " is:open";
+                    var query = $"repo:{baseOwner.Trim()}/{baseRepo.Trim()} is:pr author:{username.Trim()}{stateFilter}";
                     var searchUrl = $"https://api.github.com/search/issues?q={Uri.EscapeDataString(query)}&sort=updated&order=desc&per_page=30";
 
                     using var sReq = CreateRequest(HttpMethod.Get, searchUrl, token);
@@ -402,7 +410,7 @@ internal static class GitHubService
         int number,
         CancellationToken ct = default)
     {
-        var url = $"https://api.github.com/repos/{baseOwner}/{baseRepo}/pulls/{number}";
+        var url = $"{RepoApiPath(baseOwner, baseRepo)}/pulls/{number}";
         using var req = CreateRequest(HttpMethod.Get, url, token);
         using var resp = await Http.SendAsync(req, ct);
         var body = await resp.Content.ReadAsStringAsync(ct);
@@ -423,7 +431,7 @@ internal static class GitHubService
         int number,
         CancellationToken ct = default)
     {
-        var url = $"https://api.github.com/repos/{baseOwner}/{baseRepo}/pulls/{number}/files?per_page=100";
+        var url = $"{RepoApiPath(baseOwner, baseRepo)}/pulls/{number}/files?per_page=100";
         using var req = CreateRequest(HttpMethod.Get, url, token);
         using var resp = await Http.SendAsync(req, ct);
         var body = await resp.Content.ReadAsStringAsync(ct);
@@ -473,7 +481,7 @@ internal static class GitHubService
             body = bodyText,
         });
 
-        using var req = CreateRequest(HttpMethod.Patch, $"https://api.github.com/repos/{baseOwner}/{baseRepo}/pulls/{number}", token);
+        using var req = CreateRequest(HttpMethod.Patch, $"{RepoApiPath(baseOwner, baseRepo)}/pulls/{number}", token);
         req.Content = new StringContent(payload, Encoding.UTF8, "application/json");
 
         using var resp = await Http.SendAsync(req, ct);
@@ -584,7 +592,7 @@ internal static class GitHubService
         string headFilter,
         CancellationToken ct)
     {
-        var url = $"https://api.github.com/repos/{baseOwner}/{baseRepo}/pulls?state=open&head={Uri.EscapeDataString(headFilter)}";
+        var url = $"{RepoApiPath(baseOwner, baseRepo)}/pulls?state=open&head={Uri.EscapeDataString(headFilter)}";
         using var req = CreateRequest(HttpMethod.Get, url, token);
         using var resp = await Http.SendAsync(req, ct);
         if (!resp.IsSuccessStatusCode)

@@ -247,7 +247,7 @@ internal static class CliRunner
 
         var settings = AppSettings.Load();
         var repo = ResolveRepo(options, settings);
-        var map = options.MapName ?? extraction.PrimaryName;
+        var map = PathSafety.ValidateMapName(options.MapName ?? extraction.PrimaryName);
 
         if (repo is not null)
         {
@@ -350,7 +350,7 @@ internal static class CliRunner
             return 1;
         }
 
-        var map = options.MapName ?? res.MapName;
+        var map = PathSafety.ValidateMapName(options.MapName ?? res.MapName);
         var jsonc = RepoWriter.BuildBosses(res.Config);
         var backupCnt = res.Config.Counters.Count(c => !string.IsNullOrWhiteSpace(c.Backup));
         var massCnt = res.Config.Counters.Count(c => string.IsNullOrWhiteSpace(c.Backup) && !string.IsNullOrWhiteSpace(c.Mass));
@@ -401,7 +401,7 @@ internal static class CliRunner
             return 1;
         }
 
-        var map = (options.MapName ?? res.MapName).ToLowerInvariant();
+        var map = PathSafety.ValidateMapName(options.MapName ?? res.MapName).ToLowerInvariant();
         var jsonc = EntWatchExtractor.BuildJsonc(res.Items);
         var hmCnt = res.Items.Count(x => x.Team == 3);
         var zmCnt = res.Items.Count(x => x.Team == 2);
@@ -508,9 +508,10 @@ internal static class CliRunner
             return null;
         }
 
-        if (settings.Repo is not null && RepoWriter.IsValid(settings.Repo))
+        var effectiveRepo = settings.GetEffectiveRepo();
+        if (effectiveRepo is not null && RepoWriter.IsValid(effectiveRepo))
         {
-            return settings.Repo;
+            return effectiveRepo;
         }
 
         return null;
@@ -537,7 +538,7 @@ internal static class CliRunner
     private static void Usage()
     {
         Console.WriteLine("""
-            VpkToConfigs v2.3.2 (GUI + CLI)
+            VpkToConfigs v2.3.3 (GUI + CLI)
             直接双击运行启动图形界面；或传入命令行参数进入 CLI 模式：
 
             Usage: VpkToConfigs.exe <file.jsonc | xxx_dir.vpk | folder> [output] [options]

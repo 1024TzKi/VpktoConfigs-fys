@@ -144,13 +144,14 @@ public partial class MainWindow : Window
         };
         Closing += (_, _) =>
         {
+            activeCts?.Cancel();
             CancelWorkshopAuthorLookup();
             CancelDesktopUnpack();
             FlushPendingAutoSavesSync();
             SaveWindowBounds();
         };
 
-        AppendLog("VpkToConfigs v2.3.2 已就绪。拖入 *_dir.vpk、创意工坊文件夹 或 .jsonc 即可开始。");
+        AppendLog("VpkToConfigs v2.3.3 已就绪。拖入 *_dir.vpk、创意工坊文件夹 或 .jsonc 即可开始。");
 
         if (!string.IsNullOrWhiteSpace(initialPath))
         {
@@ -511,14 +512,14 @@ public partial class MainWindow : Window
             AutoUnpackDesktopCheck.IsChecked = settings.AutoUnpackEntitiesToDesktop;
 
             BaiduAppIdBox.Text = settings.BaiduAppId ?? string.Empty;
-            BaiduSecretBox.Text = settings.BaiduSecret ?? string.Empty;
+            BaiduSecretBox.Password = SecretStore.Unprotect(settings.BaiduSecretEncrypted) ?? string.Empty;
             TencentIdBox.Text = settings.TencentSecretId ?? string.Empty;
-            TencentKeyBox.Text = settings.TencentSecretKey ?? string.Empty;
+            TencentKeyBox.Password = SecretStore.Unprotect(settings.TencentSecretKeyEncrypted) ?? string.Empty;
             TencentRegionBox.Text = settings.TencentRegion;
 
             OpenAiEndpointBox.Text = settings.OpenAiEndpoint;
             OpenAiModelBox.Text = settings.OpenAiModel;
-            OpenAiKeyBox.Text = settings.OpenAiKey ?? string.Empty;
+            OpenAiKeyBox.Password = SecretStore.Unprotect(settings.OpenAiKeyEncrypted) ?? string.Empty;
             MyMemoryEmailBox.Text = settings.MyMemoryEmail ?? string.Empty;
 
             LoadConfigDefaultsToUi(settings.MapsDefaults, settings.RewardsDefaults);
@@ -3375,17 +3376,26 @@ public partial class MainWindow : Window
         settings.AutoNormalizePunctuation = AutoPunctuationCheck.IsChecked == true;
 
         settings.BaiduAppId = NullIfBlank(BaiduAppIdBox.Text);
-        settings.BaiduSecret = NullIfBlank(BaiduSecretBox.Text);
+        settings.BaiduSecret = null;
+        settings.BaiduSecretEncrypted = SecretStore.Protect(NullIfBlank(BaiduSecretBox.Password));
         settings.TencentSecretId = NullIfBlank(TencentIdBox.Text);
-        settings.TencentSecretKey = NullIfBlank(TencentKeyBox.Text);
+        settings.TencentSecretKey = null;
+        settings.TencentSecretKeyEncrypted = SecretStore.Protect(NullIfBlank(TencentKeyBox.Password));
         settings.TencentRegion = string.IsNullOrWhiteSpace(TencentRegionBox.Text) ? "ap-guangzhou" : TencentRegionBox.Text.Trim();
 
         settings.OpenAiEndpoint = string.IsNullOrWhiteSpace(OpenAiEndpointBox.Text) ? "https://api.deepseek.com/v1" : OpenAiEndpointBox.Text.Trim();
         settings.OpenAiModel = string.IsNullOrWhiteSpace(OpenAiModelBox.Text) ? "deepseek-chat" : OpenAiModelBox.Text.Trim();
-        settings.OpenAiKey = NullIfBlank(OpenAiKeyBox.Text);
+        settings.OpenAiKey = null;
+        settings.OpenAiKeyEncrypted = SecretStore.Protect(NullIfBlank(OpenAiKeyBox.Password));
         settings.MyMemoryEmail = NullIfBlank(MyMemoryEmailBox.Text);
         settings.Proxy = ReadProxyFromUi();
         NetworkHelper.ApplyProxy(settings.Proxy);
+
+        if (!string.IsNullOrWhiteSpace(settings.GetEffectiveOpenAiKey())
+            && !PathSafety.IsHttpsOrLocalLoopback(settings.OpenAiEndpoint))
+        {
+            AppendLog("! 警告：OpenAI Endpoint 使用了非本机明文 HTTP 地址，API Key 可能在传输中暴露，建议改用 https://。");
+        }
     }
 
     // ------------------------------------------------------------------ Network Proxy Logic
@@ -3929,7 +3939,7 @@ public partial class MainWindow : Window
     {
         var dialog = new OpenFolderDialog
         {
-            Title = "选择 CS2 配置仓库根目录（形如 D:\\0_Configs\\cs2\\2001）",
+            Title = "选择 CS2 配置仓库根目录（形如 D:\\CS2Configs\\cs2\\2001）",
         };
 
         if (Directory.Exists(RepoPathBox.Text))
@@ -5293,7 +5303,7 @@ public partial class MainWindow : Window
 
     private void OpenGitWebsite_Click(object sender, RoutedEventArgs e)
     {
-        Process.Start(new ProcessStartInfo("https://git-scm.com/downloads/win") { UseShellExecute = true });
+        OpenExternalUrl("https://git-scm.com/downloads/win", "git-scm.com");
     }
 
     private async void InstallGitWinget_Click(object sender, RoutedEventArgs e)
@@ -5319,6 +5329,7 @@ public partial class MainWindow : Window
         var current = await GitService.DetectGitAsync();
         var forceReinstall = current.Installed;
 
+        var opCt = BeginActiveOperation();
         SetBusy(true, forceReinstall ? "正在通过 winget 更新/重装 Git..." : "正在通过 winget 安装 Git...");
         MainProgress.IsIndeterminate = true;
         var proxyDesc = settings.Proxy.Mode == "Custom" ? $"（代理: {settings.Proxy.BuildUrl()}）" : string.Empty;
@@ -5328,7 +5339,7 @@ public partial class MainWindow : Window
 
         try
         {
-            var (ok, output) = await GitService.InstallViaWingetAsync(forceReinstall, msg => Dispatcher.InvokeAsync(() => AppendLog(msg)));
+            var (ok, output) = await GitService.InstallViaWingetAsync(forceReinstall, msg => Dispatcher.InvokeAsync(() => AppendLog(msg)), opCt);
             await RefreshGitInstallStatusAsync();
             await RefreshGitStatusAsync(silent: true);
 
@@ -5349,6 +5360,11 @@ public partial class MainWindow : Window
                     "安装提示", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
+        catch (OperationCanceledException)
+        {
+            AppendLog("! 已取消 winget 安装 Git。");
+            SetStatus("已取消", StatusKind.Warning);
+        }
         catch (Exception ex)
         {
             AppendLog($"× 安装 Git 异常: {ex.Message}");
@@ -5357,6 +5373,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            EndActiveOperation();
             MainProgress.IsIndeterminate = false;
             SetBusy(false);
         }
@@ -5373,6 +5390,7 @@ public partial class MainWindow : Window
         settings.Proxy = ReadProxyFromUi();
         NetworkHelper.ApplyProxy(settings.Proxy);
 
+        var opCt = BeginActiveOperation();
         SetBusy(true, "正在下载 Git 安装包...");
         MainProgress.IsIndeterminate = false;
         MainProgress.Maximum = 100;
@@ -5392,9 +5410,9 @@ public partial class MainWindow : Window
                     GitInstallStatusText.Text = $"正在下载 Git 安装包... {pct}%";
                     SetStatus($"下载 Git {pct}%", StatusKind.Working);
                 });
-            });
+            }, opCt);
 
-            AppendLog($"√ 安装包已下载到: {installerPath}，正在启动安装程序...");
+            AppendLog($"√ 安装包 SHA256 校验通过，已下载到: {installerPath}，正在启动安装程序...");
             GitInstallStatusText.Text = "正在运行 Git 安装程序，完成后将自动检测...";
 
             var proc = Process.Start(new ProcessStartInfo(installerPath) { UseShellExecute = true });
@@ -5407,6 +5425,11 @@ public partial class MainWindow : Window
             await RefreshGitStatusAsync(silent: true);
             SetStatus("Git 检测已更新", StatusKind.Success);
         }
+        catch (OperationCanceledException)
+        {
+            AppendLog("! 已取消下载 Git 安装包。");
+            SetStatus("已取消", StatusKind.Warning);
+        }
         catch (Exception ex)
         {
             AppendLog($"× 下载或运行 Git 安装包失败: {ex.Message}");
@@ -5417,6 +5440,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            EndActiveOperation();
             MainProgress.Value = 0;
             SetBusy(false);
         }
@@ -5507,6 +5531,7 @@ public partial class MainWindow : Window
         var ghUser = settings.GitHub.Username!;
         var upstreamUrl = $"https://github.com/{sourceOwner}/{sourceRepo}.git";
 
+        var opCt = BeginActiveOperation();
         SetBusy(true, "正在 Fork 并克隆仓库...");
         MainProgress.IsIndeterminate = true;
         ForkCloneStatusText.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondary");
@@ -5522,7 +5547,7 @@ public partial class MainWindow : Window
                     ForkRepo = sourceRepo,
                     CloneUrl = upstreamUrl,
                     HtmlUrl = $"https://github.com/{sourceOwner}/{sourceRepo}",
-                    DefaultBranch = await GitHubService.GetDefaultBranchAsync(token, sourceOwner, sourceRepo) ?? "master",
+                    DefaultBranch = await GitHubService.GetDefaultBranchAsync(token, sourceOwner, sourceRepo, opCt) ?? "master",
                 };
                 AppendLog($"当前登录账号即仓库所有者 {sourceOwner}，跳过 Fork，直接克隆源仓库。");
             }
@@ -5533,7 +5558,8 @@ public partial class MainWindow : Window
                     token,
                     sourceOwner,
                     sourceRepo,
-                    msg => Dispatcher.InvokeAsync(() => AppendLog(msg)));
+                    msg => Dispatcher.InvokeAsync(() => AppendLog(msg)),
+                    opCt);
             }
 
             ForkCloneStatusText.Text = $"步骤 2/2：正在克隆 {fork.ForkOwner}/{fork.ForkRepo} 到 {destDir} ...";
@@ -5548,7 +5574,8 @@ public partial class MainWindow : Window
                 {
                     ForkCloneStatusText.Text = $"克隆中: {line}";
                     AppendLog("  [git] " + line);
-                }));
+                }),
+                opCt);
 
             // Auto-detect the 2001 config directory inside the cloned repo
             var candidate2001 = Path.Combine(destDir, "2001");
@@ -5588,6 +5615,13 @@ public partial class MainWindow : Window
                 + (detectedConfigDir is not null ? $"已自动配置仓库目录：{detectedConfigDir}" : string.Empty),
                 "克隆完成", MessageBoxButton.OK, MessageBoxImage.Information);
         }
+        catch (OperationCanceledException)
+        {
+            ForkCloneStatusText.Text = "! 已取消 Fork / 克隆操作";
+            ForkCloneStatusText.SetResourceReference(TextBlock.ForegroundProperty, "AccentWarning");
+            AppendLog("! 已取消 Fork / 克隆操作。");
+            SetStatus("已取消", StatusKind.Warning);
+        }
         catch (Exception ex)
         {
             ForkCloneStatusText.Text = $"× 操作失败: {ex.Message}";
@@ -5598,6 +5632,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            EndActiveOperation();
             MainProgress.IsIndeterminate = false;
             SetBusy(false);
         }
@@ -5748,7 +5783,7 @@ public partial class MainWindow : Window
     private void GhCreateToken_Click(object sender, RoutedEventArgs e)
     {
         const string url = "https://github.com/settings/tokens/new?scopes=repo&description=VpkToConfigs";
-        Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        OpenExternalUrl(url, "github.com");
     }
 
     private async void GhLogin_Click(object sender, RoutedEventArgs e)
@@ -6522,6 +6557,7 @@ public partial class MainWindow : Window
         }
 
         var baseBranch = string.IsNullOrWhiteSpace(GhBaseBranchBox.Text) ? "master" : GhBaseBranchBox.Text.Trim();
+        var opCt = BeginActiveOperation();
         SetBusy(true, "正在同步上游仓库...");
         try
         {
@@ -6529,7 +6565,8 @@ public partial class MainWindow : Window
                 currentGitRepo.GitRoot,
                 baseBranch,
                 activeGitHubToken,
-                msg => Dispatcher.InvokeAsync(() => AppendLog(msg)));
+                msg => Dispatcher.InvokeAsync(() => AppendLog(msg)),
+                opCt);
 
             if (!result.Success)
             {
@@ -6545,6 +6582,11 @@ public partial class MainWindow : Window
 
             await RefreshGitStatusAsync(silent: true);
         }
+        catch (OperationCanceledException)
+        {
+            AppendLog("! 已取消同步上游。");
+            SetStatus("已取消", StatusKind.Warning);
+        }
         catch (Exception ex)
         {
             AppendLog($"× 同步上游失败: {ex.Message}");
@@ -6553,6 +6595,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            EndActiveOperation();
             SetBusy(false);
         }
     }
@@ -6808,7 +6851,7 @@ public partial class MainWindow : Window
     {
         if (MyPrsGrid.SelectedItem is PullRequestSummary pr && !string.IsNullOrWhiteSpace(pr.HtmlUrl))
         {
-            Process.Start(new ProcessStartInfo(pr.HtmlUrl) { UseShellExecute = true });
+            OpenExternalUrl(pr.HtmlUrl, "github.com");
         }
     }
 
@@ -6862,12 +6905,13 @@ public partial class MainWindow : Window
         var token = activeGitHubToken!;
         var gitRoot = currentGitRepo.GitRoot;
 
+        var opCt = BeginActiveOperation();
         SetBusy(true, $"正在检出 PR #{pr.Number} 分支...");
         MainProgress.IsIndeterminate = true;
         try
         {
             // Fetch latest PR detail & changed files from GitHub
-            var latest = await GitHubService.GetPullRequestDetailAsync(token, pr.BaseOwner, pr.BaseRepo, pr.Number);
+            var latest = await GitHubService.GetPullRequestDetailAsync(token, pr.BaseOwner, pr.BaseRepo, pr.Number, opCt);
             if (!latest.IsOpen)
             {
                 ThemedDialog.Show(this, $"PR #{latest.Number} 在 GitHub 上已变为「{latest.StateLabel}」，无法继续修改。", "PR 状态已变更", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -6881,11 +6925,11 @@ public partial class MainWindow : Window
                 return;
             }
 
-            var prFiles = await GitHubService.GetPullRequestFilesAsync(token, latest.BaseOwner, latest.BaseRepo, latest.Number);
+            var prFiles = await GitHubService.GetPullRequestFilesAsync(token, latest.BaseOwner, latest.BaseRepo, latest.Number, opCt);
             latest.CachedFiles = prFiles;
 
             // Protect uncommitted local changes before switching branches
-            var dirtyCount = await GitService.CountUncommittedChangesAsync(gitRoot);
+            var dirtyCount = await GitService.CountUncommittedChangesAsync(gitRoot, opCt);
             if (dirtyCount > 0 && !string.Equals(currentGitRepo.CurrentBranch, latest.HeadBranch, StringComparison.Ordinal))
             {
                 SetBusy(false);
@@ -6908,7 +6952,8 @@ public partial class MainWindow : Window
                 await GitService.StashWorkingTreeAsync(
                     gitRoot,
                     $"vpktoconfigs-before-pr-{latest.Number}",
-                    msg => Dispatcher.InvokeAsync(() => AppendLog(msg)));
+                    msg => Dispatcher.InvokeAsync(() => AppendLog(msg)),
+                    opCt);
             }
 
             AppendLog($"--- 开始检出 PR #{latest.Number}: {latest.Title} ---");
@@ -6918,7 +6963,8 @@ public partial class MainWindow : Window
                 latest.HeadRepo,
                 latest.HeadBranch,
                 token,
-                msg => Dispatcher.InvokeAsync(() => AppendLog(msg)));
+                msg => Dispatcher.InvokeAsync(() => AppendLog(msg)),
+                opCt);
 
             ClearPendingAutoSaves();
 
@@ -6958,6 +7004,11 @@ public partial class MainWindow : Window
             AppendLog($"√ 已进入继续修改 PR #{latest.Number} 模式（分支 {latest.HeadBranch} @ {headSha}），{mapNotice}。现在可直接前往各标签页修改，完成后回到本页点击「提交新 Commit 并更新 PR #{latest.Number}」。");
             SetStatus($"正在修改 PR #{latest.Number}", StatusKind.Success);
         }
+        catch (OperationCanceledException)
+        {
+            AppendLog($"! 已取消检出 PR #{pr.Number}。");
+            SetStatus("已取消", StatusKind.Warning);
+        }
         catch (Exception ex)
         {
             AppendLog($"× 检出 PR #{pr.Number} 失败: {ex.Message}");
@@ -6966,6 +7017,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            EndActiveOperation();
             MainProgress.IsIndeterminate = false;
             SetBusy(false);
         }
@@ -7032,7 +7084,7 @@ public partial class MainWindow : Window
     {
         if (activeEditingPr is { } pr && !string.IsNullOrWhiteSpace(pr.HtmlUrl))
         {
-            Process.Start(new ProcessStartInfo(pr.HtmlUrl) { UseShellExecute = true });
+            OpenExternalUrl(pr.HtmlUrl, "github.com");
         }
     }
 
@@ -7197,6 +7249,7 @@ public partial class MainWindow : Window
             settings.GitHub.SwitchBackAfterPush = switchBack;
             settings.Save();
 
+            var opCt = BeginActiveOperation();
             SetBusy(true, $"正在提交新 Commit 并更新 PR #{editPr.Number}...");
             MainProgress.IsIndeterminate = true;
             try
@@ -7215,7 +7268,8 @@ public partial class MainWindow : Window
                     ghUser,
                     ghEmail,
                     switchBack,
-                    msg => Dispatcher.InvokeAsync(() => AppendLog(msg)));
+                    msg => Dispatcher.InvokeAsync(() => AppendLog(msg)),
+                    opCt);
 
                 ClearPendingAutoSaves();
 
@@ -7223,7 +7277,7 @@ public partial class MainWindow : Window
                 {
                     AppendLog($"正在同步更新 PR #{editPr.Number} 的标题与说明 ...");
                     await GitHubService.UpdatePullRequestAsync(
-                        token, editPr.BaseOwner, editPr.BaseRepo, editPr.Number, prTitle, prBody);
+                        token, editPr.BaseOwner, editPr.BaseRepo, editPr.Number, prTitle, prBody, opCt);
                     editPr.Title = prTitle;
                     editPr.Body = prBody;
                 }
@@ -7250,6 +7304,11 @@ public partial class MainWindow : Window
 
                 await RefreshMyPrsAsync(silent: true, force: true);
             }
+            catch (OperationCanceledException)
+            {
+                AppendLog($"! 已取消更新 PR #{editPr.Number}。");
+                SetStatus("已取消", StatusKind.Warning);
+            }
             catch (Exception ex)
             {
                 AppendLog($"× 更新 PR #{editPr.Number} 失败: {ex.Message}");
@@ -7258,6 +7317,7 @@ public partial class MainWindow : Window
             }
             finally
             {
+                EndActiveOperation();
                 MainProgress.IsIndeterminate = false;
                 SetBusy(false);
             }
@@ -7268,7 +7328,7 @@ public partial class MainWindow : Window
         // ---------------- Mode B: Create a brand-new PR ----------------
         if (!TryParseOwnerRepo(GhHeadRepoBox.Text, out var headOwner, out var headRepo))
         {
-            ThemedDialog.Show(this, "「推送到 (Fork)」格式不正确，应为 owner/repo（例如 1024TzKi/cs2）。", "仓库格式错误", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ThemedDialog.Show(this, "「推送到 (Fork)」格式不正确，应为 owner/repo（例如 yourname/cs2）。", "仓库格式错误", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
@@ -7305,6 +7365,7 @@ public partial class MainWindow : Window
 
         var autoBranch = ChkAutoCreateBranch.IsChecked == true;
 
+        var createOpCt = BeginActiveOperation();
         SetBusy(true, "正在提交并推送 PR...");
         MainProgress.IsIndeterminate = true;
         try
@@ -7325,7 +7386,8 @@ public partial class MainWindow : Window
                 ghUser,
                 ghEmail,
                 switchBack,
-                msg => Dispatcher.InvokeAsync(() => AppendLog(msg)));
+                msg => Dispatcher.InvokeAsync(() => AppendLog(msg)),
+                createOpCt);
 
             // Prevent any stale pending auto-save from rewriting committed edits back onto the clean base branch
             ClearPendingAutoSaves();
@@ -7339,7 +7401,8 @@ public partial class MainWindow : Window
                 headOwner,
                 branchUsed,
                 prTitle,
-                prBody);
+                prBody,
+                createOpCt);
 
             lastPrUrl = pr.HtmlUrl;
             PrResultTitleText.Text = pr.AlreadyExisted
@@ -7357,6 +7420,11 @@ public partial class MainWindow : Window
             await RefreshGitStatusAsync(silent: true);
             await RefreshMyPrsAsync(silent: true, force: true);
         }
+        catch (OperationCanceledException)
+        {
+            AppendLog("! 已取消提交/推送 PR。");
+            SetStatus("已取消", StatusKind.Warning);
+        }
         catch (Exception ex)
         {
             AppendLog($"× 提交/推送 PR 失败: {ex.Message}");
@@ -7365,6 +7433,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            EndActiveOperation();
             MainProgress.IsIndeterminate = false;
             SetBusy(false);
         }
@@ -7374,8 +7443,34 @@ public partial class MainWindow : Window
     {
         if (!string.IsNullOrWhiteSpace(lastPrUrl))
         {
-            Process.Start(new ProcessStartInfo(lastPrUrl) { UseShellExecute = true });
+            OpenExternalUrl(lastPrUrl, "github.com");
         }
+    }
+
+    private void OpenExternalUrl(string? url, params string[] allowedHosts)
+    {
+        if (!PathSafety.IsSafeHttpsUrl(url, allowedHosts))
+        {
+            AppendLog($"! 已拦截不安全的外部链接: {url}");
+            ThemedDialog.Show(this, "该链接未通过安全校验（仅允许官方 HTTPS 链接），已阻止打开。", "安全提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        Process.Start(new ProcessStartInfo(url!.Trim()) { UseShellExecute = true });
+    }
+
+    private CancellationToken BeginActiveOperation()
+    {
+        activeCts?.Cancel();
+        activeCts?.Dispose();
+        activeCts = new CancellationTokenSource();
+        return activeCts.Token;
+    }
+
+    private void EndActiveOperation()
+    {
+        activeCts?.Dispose();
+        activeCts = null;
     }
 
     private void CopyLastPr_Click(object sender, RoutedEventArgs e)

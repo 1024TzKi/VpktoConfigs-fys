@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g. v2.0.3)'
+        description: 'Release tag name (e.g. v2.3.3)'
         required: true
         type: string
 
@@ -19,40 +19,49 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
       - name: Setup .NET 11 SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '11.0.x'
 
       - name: Resolve release tag & version
         id: meta
         shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") {
-            "${{ inputs.tag }}".Trim()
+          $tag = if ($env:EVENT_NAME -eq 'workflow_dispatch') {
+            $env:INPUT_TAG.Trim()
           } else {
-            "${{ github.ref_name }}".Trim()
+            $env:REF_NAME.Trim()
           }
-          $ver = $tag -replace '^v', ''
-          if ($ver -notmatch '^\d+\.\d+\.\d+') {
-            $ver = '2.0.0'
+
+          if ($tag -notmatch '^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') {
+            Write-Error "Invalid release tag format: '$tag' (expected e.g. v2.3.3)"
+            exit 1
           }
-          "tag=$tag" >> $env:GITHUB_OUTPUT
-          "version=$ver" >> $env:GITHUB_OUTPUT
+
+          $ver = ($tag -replace '^v', '') -replace '-.*$', ''
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Write-Host "Tag: $tag | Assembly Version: $ver"
 
       - name: Publish single-file Windows x64 executable
         shell: pwsh
+        env:
+          BUILD_VERSION: ${{ steps.meta.outputs.version }}
         run: |
           dotnet publish VpkToConfigs.csproj `
             -c Release `
             -r win-x64 `
             --self-contained true `
-            -p:Version=${{ steps.meta.outputs.version }} `
+            "-p:Version=$env:BUILD_VERSION" `
             -p:PublishSingleFile=true `
             -p:EnableCompressionInSingleFile=true `
             -p:IncludeAllContentForSelfExtract=true `
@@ -61,8 +70,10 @@ jobs:
 
       - name: Generate release notes with SHA256
         shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
         run: |
-          $tag = "${{ steps.meta.outputs.tag }}"
+          $tag = $env:RELEASE_TAG
           $exe = Get-Item "publish/VpkToConfigs.exe"
           $sizeMb = "{0:N2}" -f ($exe.Length / 1MB)
           $sha256 = (Get-FileHash -Path $exe.FullName -Algorithm SHA256).Hash
@@ -98,17 +109,19 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
-          $tag = "${{ steps.meta.outputs.tag }}"
+          $tag = $env:RELEASE_TAG
           $title = "VpkToConfigs $tag"
 
-          gh release view $tag 2>$null
+          gh release view -- $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release edit $tag --title $title --notes-file release-notes.md --latest
             gh release upload $tag publish/VpkToConfigs.exe README.md --clobber
           } else {
             gh release create $tag publish/VpkToConfigs.exe README.md `
-              --target "${{ github.sha }}" `
+              --target $env:COMMIT_SHA `
               --title $title `
               --notes-file release-notes.md `
               --latest
